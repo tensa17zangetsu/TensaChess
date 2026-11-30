@@ -1,0 +1,2804 @@
+package com.example.chess;
+
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final String TAG = "TENSA_DEBUG";
+    private static final String ACH_TAG = "ACHIEVEMENT_DEBUG";
+
+    private GridLayout chessBoard;
+    private TextView tvStatus;
+    private TextView tvCapturedWhite;
+    private TextView tvCapturedBlack;
+    private TextView tvMoveCounter;
+    private TextView tvNotation;
+    private TextView tvBotPhrase;
+    private android.widget.ScrollView scrollNotation;
+    private LinearLayout layoutTimer;
+    private TextView tvTimerWhite;
+    private TextView tvTimerBlack;
+    private Button btnNewGame;
+    private Button btnFlipBoard;
+    private Button btnBackToMenu;
+    private Button btnUndo;
+    private Button btnPrev;
+    private Button btnNext;
+    private Button btnExportPgn;
+    private FrameLayout rootLayout;
+
+    private final int BOARD_SIZE = 8;
+
+    private final String LIGHT_COLOR = "#F0D9B5";
+    private final String DARK_COLOR  = "#B58863";
+
+    private final String HIGHLIGHT_COLOR = "#FFEB3B";
+    private final String MOVE_DOT_COLOR = "#7FB77E";
+    private final String CAPTURE_RING_COLOR = "#D9534F";
+    private final String LAST_MOVE_COLOR = "#8033B5E5";
+
+    private final int ANIM_DURATION = 250;
+
+    private char[][] board = new char[BOARD_SIZE][BOARD_SIZE];
+    private FrameLayout[][] cellsFrame = new FrameLayout[BOARD_SIZE][BOARD_SIZE];
+    private ImageView[][] cellsImage = new ImageView[BOARD_SIZE][BOARD_SIZE];
+
+    private int selectedRow = -1;
+    private int selectedCol = -1;
+
+    private boolean whiteTurn = true;
+
+    private int lastMoveFromRow = -1;
+    private int lastMoveFromCol = -1;
+    private int lastMoveToRow = -1;
+    private int lastMoveToCol = -1;
+
+    private boolean whiteKingMoved = false;
+    private boolean whiteRookLeftMoved = false;
+    private boolean whiteRookRightMoved = false;
+    private boolean blackKingMoved = false;
+    private boolean blackRookLeftMoved = false;
+    private boolean blackRookRightMoved = false;
+
+    private int moveNumber = 0;
+    private StringBuilder capturedWhite = new StringBuilder();
+    private StringBuilder capturedBlack = new StringBuilder();
+
+    private boolean flipped = false;
+    private boolean gameOver = false;
+
+    private int aiLevel = 0;
+    private boolean aiPlaysWhite = false;
+
+    private HashMap<String, Integer> tensaMemoryWhite = new HashMap<>();
+    private HashMap<String, Integer> tensaMemoryBlack = new HashMap<>();
+    private List<String> tensaMoveKeysWhite = new ArrayList<>();
+    private List<String> tensaMoveKeysBlack = new ArrayList<>();
+
+    private List<String[]> openingBook = new ArrayList<>();
+    private List<String> currentGameMoves = new ArrayList<>();
+
+    private List<String> notationList = new ArrayList<>();
+
+    private boolean trainingMode = false;
+    private int trainingGamesLeft = 0;
+    private int trainingWhiteWins = 0;
+    private int trainingBlackWins = 0;
+    private int trainingDraws = 0;
+    private int trainingTotalGames = 0;
+    private int trainingHalfMoves = 0;
+    private final int TRAINING_MAX_HALF_MOVES = 200;
+    private final int TRAINING_DELAY_MS = 100;
+
+    private final int TENSA_RANDOM_PERCENT = 0;
+    private final int MEMORY_WEIGHT = 5;
+
+    private final long TENSA_TIME_LIMIT_MS = 2500;
+    private long tensaStartTime = 0;
+    private boolean tensaTimeExpired = false;
+
+    private List<String> positionHistory = new ArrayList<>();
+    private int halfMovesSinceCaptureOrPawn = 0;
+    private final int FIFTY_MOVE_LIMIT = 100;
+    private final int REPETITION_LIMIT = 3;
+
+    private List<GameSnapshot> history = new ArrayList<>();
+    private int viewIndex = -1;
+
+    private android.os.CountDownTimer countDownTimer;
+    private long whiteTimeMs = 0;
+    private long blackTimeMs = 0;
+    private int timeIncrementMs = 0;
+    private boolean timerEnabled = false;
+    private long lastTickTime = 0;
+
+    private boolean isPlayerMakingMoves = false;
+    private android.os.CountDownTimer hiddenAchievementTimer;
+
+    private Handler phraseHandler = new Handler(Looper.getMainLooper());
+    private SoundManager soundManager;
+    private boolean isOnlineMode = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        soundManager = new SoundManager(this);
+
+        rootLayout = findViewById(R.id.rootLayout);
+        chessBoard = findViewById(R.id.chessBoard);
+        tvStatus = findViewById(R.id.tvStatus);
+        tvBotPhrase = findViewById(R.id.tvBotPhrase);
+        tvCapturedWhite = findViewById(R.id.tvCapturedWhite);
+        tvCapturedBlack = findViewById(R.id.tvCapturedBlack);
+        tvMoveCounter = findViewById(R.id.tvMoveCounter);
+        tvNotation = findViewById(R.id.tvNotation);
+        scrollNotation = findViewById(R.id.scrollNotation);
+        layoutTimer = findViewById(R.id.layoutTimer);
+        tvTimerWhite = findViewById(R.id.tvTimerWhite);
+        tvTimerBlack = findViewById(R.id.tvTimerBlack);
+        btnNewGame = findViewById(R.id.btnNewGame);
+        btnFlipBoard = findViewById(R.id.btnFlipBoard);
+        btnBackToMenu = findViewById(R.id.btnBackToMenu);
+        btnUndo = findViewById(R.id.btnUndo);
+        btnPrev = findViewById(R.id.btnPrev);
+        btnNext = findViewById(R.id.btnNext);
+        btnExportPgn = findViewById(R.id.btnExportPgn);
+
+        btnNewGame.setOnClickListener(v -> startNewGame());
+        btnFlipBoard.setOnClickListener(v -> flipBoard());
+        btnBackToMenu.setOnClickListener(v -> backToMenu());
+        btnUndo.setOnClickListener(v -> undoMove());
+        btnPrev.setOnClickListener(v -> prevMove());
+        btnNext.setOnClickListener(v -> nextMove());
+        btnExportPgn.setOnClickListener(v -> exportPgn());
+
+        readSettingsFromMenu();
+        loadTensaMemory();
+        loadOpeningBook();
+
+        boolean loaded = false;
+        if (!trainingMode && hasSavedGame()) {
+            loaded = loadGameState();
+        }
+
+        if (!loaded) {
+            setupInitialPosition();
+        }
+
+        createBoard();
+        renderBoard();
+        updateStatusWithCheck();
+        updateNotationDisplay();
+        checkGameEnd();
+
+        if (timerEnabled) {
+            layoutTimer.setVisibility(View.VISIBLE);
+            updateTimerDisplay();
+            if (loaded && moveNumber >= 1) {
+                startTimer();
+            }
+        } else {
+            layoutTimer.setVisibility(View.GONE);
+        }
+
+        if (!trainingMode) {
+            if (hiddenAchievementTimer != null) {
+                hiddenAchievementTimer.cancel();
+            }
+            hiddenAchievementTimer = new android.os.CountDownTimer(60000, 1000) {
+                @Override
+                public void onTick(long millisUntilFinished) {}
+
+                @Override
+                public void onFinish() {
+                    if (!gameOver && !isPlayerMakingMoves) {
+                        gameOver = true;
+                        stopTimer();
+                        clearSavedGame();
+                        tvStatus.setText("Игра окончена");
+                        unlockAchievement("biden_e2e2", "Байден е2 ходит е2");
+                    }
+                }
+            };
+            hiddenAchievementTimer.start();
+        }
+
+        if (loaded && !gameOver && aiLevel != 0 && whiteTurn == aiPlaysWhite) {
+            maybeAIMove();
+        }
+
+        if (trainingMode) {
+            chessBoard.postDelayed(this::startTrainingGame, 1000);
+        }
+    }
+
+    private String copyAssetFileIfNeeded(String filename) {
+        java.io.File file = new java.io.File(getFilesDir(), filename);
+        if (!file.exists() || file.length() == 0) {
+            try (java.io.InputStream in = getAssets().open(filename);
+                 java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+                out.flush();
+            } catch (Exception e) {
+                android.util.Log.e("MainActivity", "Failed to copy asset " + filename, e);
+                return null;
+            }
+        }
+        return file.getAbsolutePath();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveGameState();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        saveGameState();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopTimer();
+        if (hiddenAchievementTimer != null) {
+            hiddenAchievementTimer.cancel();
+            hiddenAchievementTimer = null;
+        }
+        phraseHandler.removeCallbacksAndMessages(null);
+        if (soundManager != null) {
+            soundManager.release();
+        }
+    }
+
+    private void readSettingsFromMenu() {
+        Intent intent = getIntent();
+        if (intent == null) return;
+
+        String mode = intent.getStringExtra(MenuActivity.EXTRA_MODE);
+        String playerColor = intent.getStringExtra(MenuActivity.EXTRA_PLAYER_COLOR);
+        int aiLevelFromMenu = intent.getIntExtra(MenuActivity.EXTRA_AI_LEVEL, 0);
+        int trainingGames = intent.getIntExtra(MenuActivity.EXTRA_TRAINING_GAMES, 0);
+
+        if (trainingGames > 0) {
+            trainingMode = true;
+            trainingGamesLeft = trainingGames;
+            trainingTotalGames = trainingGames;
+            trainingWhiteWins = 0;
+            trainingBlackWins = 0;
+            trainingDraws = 0;
+
+            aiLevel = 4;
+            aiPlaysWhite = true;
+            flipped = false;
+            return;
+        }
+
+        if ("online".equals(mode)) {
+            isOnlineMode = true;
+            aiLevel = 0;
+            boolean playerIsWhite = "white".equals(playerColor);
+            flipped = !playerIsWhite;
+            aiPlaysWhite = false;
+            tvStatus.setText("Онлайн игра (" + (playerIsWhite ? "Белые" : "Чёрные") + ")");
+            setupOnlineListeners();
+            return;
+        }
+
+        if ("bot".equals(mode)) {
+            aiLevel = aiLevelFromMenu;
+        } else {
+            aiLevel = 0;
+        }
+
+        boolean playerIsWhite = !"black".equals(playerColor);
+        flipped = !playerIsWhite;
+        aiPlaysWhite = !playerIsWhite && aiLevel != 0;
+
+        int timeBaseSeconds = intent.getIntExtra(MenuActivity.EXTRA_TIME_BASE, 0);
+        int timeIncrementSeconds = intent.getIntExtra(MenuActivity.EXTRA_TIME_INCREMENT, 0);
+
+        if (timeBaseSeconds > 0) {
+            timerEnabled = true;
+            whiteTimeMs = timeBaseSeconds * 1000L;
+            blackTimeMs = timeBaseSeconds * 1000L;
+            timeIncrementMs = timeIncrementSeconds * 1000;
+        }
+    }
+
+    private void setupOnlineListeners() {
+        if (!isOnlineMode) return;
+
+        OnlineManager.getInstance().setGameListener(new OnlineManager.OnlineGameListener() {
+            @Override
+            public void onGameStart(String roomId, String playerColor) {}
+
+            @Override
+            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol) {
+                runOnUiThread(() -> movePiece(fromRow, fromCol, toRow, toCol));
+            }
+
+            @Override
+            public void onOpponentDisconnected() {
+                runOnUiThread(() -> {
+                    tvStatus.setText("Соперник отключился");
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Игра окончена")
+                            .setMessage("Ваш соперник отключился от игры.")
+                            .setPositiveButton("В меню", (d, w) -> backToMenu())
+                            .show();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this, message, android.widget.Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void backToMenu() {
+        stopTimer();
+        if (hiddenAchievementTimer != null) {
+            hiddenAchievementTimer.cancel();
+            hiddenAchievementTimer = null;
+        }
+        Intent intent = new Intent(this, MenuActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        finish();
+    }
+
+    // ============================================================
+    // ТАЙМЕР ПАРТИИ
+    // ============================================================
+
+    private void updateTimerDisplay() {
+        if (!timerEnabled) return;
+        tvTimerWhite.setText(formatTime(whiteTimeMs));
+        tvTimerBlack.setText(formatTime(blackTimeMs));
+    }
+
+    private String formatTime(long ms) {
+        if (ms < 0) ms = 0;
+        long totalSec = ms / 1000;
+        long min = totalSec / 60;
+        long sec = totalSec % 60;
+        return String.format(Locale.getDefault(), "%d:%02d", min, sec);
+    }
+
+    private void startTimer() {
+        if (!timerEnabled) return;
+        if (gameOver) return;
+
+        if (countDownTimer != null) {
+            countDownTimer.cancel();
+        }
+
+        lastTickTime = System.currentTimeMillis();
+
+        countDownTimer = new android.os.CountDownTimer(Long.MAX_VALUE, 100) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                long now = System.currentTimeMillis();
+                long delta = now - lastTickTime;
+                lastTickTime = now;
+
+                if (whiteTurn) {
+                    whiteTimeMs -= delta;
+                } else {
+                    blackTimeMs -= delta;
+                }
+
+                if (whiteTimeMs <= 0) {
+                    whiteTimeMs = 0;
+                    updateTimerDisplay();
+                    onTimeOut(true);
+                    return;
+                }
+                if (blackTimeMs <= 0) {
+                    blackTimeMs = 0;
+                    updateTimerDisplay();
+                    onTimeOut(false);
+                    return;
+                }
+
+                updateTimerDisplay();
+            }
+
+            @Override
+            public void onFinish() {}
+        };
+        countDownTimer.start();
+    }
+
+    private void stopTimer() {
+        if (countDownTimer != null) {
+            countDownTimer.cancel();
+            countDownTimer = null;
+        }
+    }
+
+    private void addIncrement(boolean forWhite) {
+        if (!timerEnabled) return;
+        if (timeIncrementMs <= 0) return;
+
+        if (forWhite) {
+            whiteTimeMs += timeIncrementMs;
+        } else {
+            blackTimeMs += timeIncrementMs;
+        }
+        updateTimerDisplay();
+    }
+
+    private void onTimeOut(boolean whiteLost) {
+        stopTimer();
+        gameOver = true;
+        clearSavedGame();
+
+        if (whiteLost) {
+            tvStatus.setText("Время белых вышло! Победили чёрные");
+        } else {
+            tvStatus.setText("Время чёрных вышло! Победили белые");
+        }
+    }
+
+    // ============================================================
+    // ДОСТИЖЕНИЯ
+    // ============================================================
+
+    private void unlockAchievement(String id, String title) {
+        SharedPreferences prefs = getSharedPreferences("achievements", MODE_PRIVATE);
+        boolean alreadyUnlocked = prefs.getBoolean(id, false);
+
+        if (!alreadyUnlocked) {
+            prefs.edit().putBoolean(id, true).apply();
+
+            new AlertDialog.Builder(this)
+                    .setTitle("🏆 Достижение разблокировано!")
+                    .setMessage("Вы получили ачивку:\n\n«" + title + "»")
+                    .setPositiveButton("Круто!", (dialog, which) -> {
+                        backToMenu();
+                    })
+                    .setCancelable(false)
+                    .show();
+        }
+    }
+
+    // ============================================================
+    // ФРАЗЫ БОТОВ
+    // ============================================================
+
+    private void showBotPhrase(int aiLevel, boolean botWonMaterial) {
+        String phrase = "";
+        Random random = new Random();
+
+        if (aiLevel == 1) {
+            String[] phrases = {"Я просто хожу...", "Ой, а я туда хотел?", "Пешка туда, пешка сюда...", "Я не поддаюсь, я просто не умею.", "Мой любимый ход — любой."};
+            phrase = phrases[random.nextInt(phrases.length)];
+        } else if (aiLevel == 2) {
+            String[] phrases = {"Где тут можно съесть?", "О, вкусная пешка!", "Я голоден до фигур.", "Так, а если я съем вот это?", "Без защиты? Спасибо!"};
+            phrase = phrases[random.nextInt(phrases.length)];
+            if (botWonMaterial) phrase = "Спасибо за фигуру!";
+        } else if (aiLevel == 3) {
+            String[] phrases = {"Я вижу твои планы.", "Центр надо контролировать.", "Развивай фигуры, не зевай.", "Неплохо, но у меня есть план.", "Ты уверен в этом ходе?"};
+            phrase = phrases[random.nextInt(phrases.length)];
+        } else if (aiLevel == 4 || aiLevel == 5) {
+            String[] phrases = {"Я рассчитал это на 3 хода вперёд.", "Твоя позиция слабеет.", "Сопротивление бесполезно.", "Я обучался на сотнях партий.", "Интересный ход. Но не лучший.", "Я вижу мат через 5 ходов."};
+            phrase = phrases[random.nextInt(phrases.length)];
+        }
+
+        if (!phrase.isEmpty()) {
+            final String finalPhrase = phrase;
+            tvBotPhrase.setText("🤖 " + finalPhrase);
+            phraseHandler.removeCallbacksAndMessages(null);
+            phraseHandler.postDelayed(() -> tvBotPhrase.setText(""), 3000);
+        }
+    }
+
+    // ============================================================
+    // СОХРАНЕНИЕ
+    // ============================================================
+
+    private void saveGameState() {
+        if (trainingMode) return;
+        if (gameOver) {
+            getSharedPreferences("chess_save", MODE_PRIVATE).edit().clear().apply();
+            return;
+        }
+
+        SharedPreferences prefs = getSharedPreferences("chess_save", MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+
+        StringBuilder boardStr = new StringBuilder();
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                boardStr.append(board[r][c]);
+            }
+        }
+        editor.putString("board", boardStr.toString());
+        editor.putBoolean("whiteTurn", whiteTurn);
+        editor.putBoolean("whiteKingMoved", whiteKingMoved);
+        editor.putBoolean("whiteRookLeftMoved", whiteRookLeftMoved);
+        editor.putBoolean("whiteRookRightMoved", whiteRookRightMoved);
+        editor.putBoolean("blackKingMoved", blackKingMoved);
+        editor.putBoolean("blackRookLeftMoved", blackRookLeftMoved);
+        editor.putBoolean("blackRookRightMoved", blackRookRightMoved);
+        editor.putInt("lastMoveFromRow", lastMoveFromRow);
+        editor.putInt("lastMoveFromCol", lastMoveFromCol);
+        editor.putInt("lastMoveToRow", lastMoveToRow);
+        editor.putInt("lastMoveToCol", lastMoveToCol);
+        editor.putInt("halfMovesSinceCaptureOrPawn", halfMovesSinceCaptureOrPawn);
+        editor.putInt("moveNumber", moveNumber);
+        editor.putString("capturedWhite", capturedWhite.toString());
+        editor.putString("capturedBlack", capturedBlack.toString());
+        editor.putBoolean("flipped", flipped);
+        editor.putInt("aiLevel", aiLevel);
+        editor.putBoolean("aiPlaysWhite", aiPlaysWhite);
+        editor.putBoolean("isPlayerMakingMoves", isPlayerMakingMoves);
+
+        StringBuilder notStr = new StringBuilder();
+        for (String n : notationList) {
+            notStr.append(n).append("|");
+        }
+        editor.putString("notation", notStr.toString());
+
+        editor.putBoolean("timerEnabled", timerEnabled);
+        editor.putLong("whiteTimeMs", whiteTimeMs);
+        editor.putLong("blackTimeMs", blackTimeMs);
+        editor.putInt("timeIncrementMs", timeIncrementMs);
+
+        editor.putBoolean("hasSave", true);
+        editor.apply();
+    }
+
+    private boolean hasSavedGame() {
+        SharedPreferences prefs = getSharedPreferences("chess_save", MODE_PRIVATE);
+        return prefs.getBoolean("hasSave", false);
+    }
+
+    private boolean loadGameState() {
+        SharedPreferences prefs = getSharedPreferences("chess_save", MODE_PRIVATE);
+        if (!prefs.getBoolean("hasSave", false)) return false;
+
+        try {
+            String boardStr = prefs.getString("board", "");
+            if (boardStr.length() != 64) return false;
+
+            int idx = 0;
+            for (int r = 0; r < BOARD_SIZE; r++) {
+                for (int c = 0; c < BOARD_SIZE; c++) {
+                    board[r][c] = boardStr.charAt(idx++);
+                }
+            }
+
+            whiteTurn = prefs.getBoolean("whiteTurn", true);
+            whiteKingMoved = prefs.getBoolean("whiteKingMoved", false);
+            whiteRookLeftMoved = prefs.getBoolean("whiteRookLeftMoved", false);
+            whiteRookRightMoved = prefs.getBoolean("whiteRookRightMoved", false);
+            blackKingMoved = prefs.getBoolean("blackKingMoved", false);
+            blackRookLeftMoved = prefs.getBoolean("blackRookLeftMoved", false);
+            blackRookRightMoved = prefs.getBoolean("blackRookRightMoved", false);
+            lastMoveFromRow = prefs.getInt("lastMoveFromRow", -1);
+            lastMoveFromCol = prefs.getInt("lastMoveFromCol", -1);
+            lastMoveToRow = prefs.getInt("lastMoveToRow", -1);
+            lastMoveToCol = prefs.getInt("lastMoveToCol", -1);
+            halfMovesSinceCaptureOrPawn = prefs.getInt("halfMovesSinceCaptureOrPawn", 0);
+            moveNumber = prefs.getInt("moveNumber", 0);
+            capturedWhite = new StringBuilder(prefs.getString("capturedWhite", ""));
+            capturedBlack = new StringBuilder(prefs.getString("capturedBlack", ""));
+            flipped = prefs.getBoolean("flipped", false);
+            aiLevel = prefs.getInt("aiLevel", 0);
+            aiPlaysWhite = prefs.getBoolean("aiPlaysWhite", false);
+            isPlayerMakingMoves = prefs.getBoolean("isPlayerMakingMoves", false);
+
+            notationList.clear();
+            String notStr = prefs.getString("notation", "");
+            if (!notStr.isEmpty()) {
+                String[] parts = notStr.split("\\|");
+                for (String p : parts) {
+                    if (!p.isEmpty()) notationList.add(p);
+                }
+            }
+
+            timerEnabled = prefs.getBoolean("timerEnabled", false);
+            whiteTimeMs = prefs.getLong("whiteTimeMs", 0);
+            blackTimeMs = prefs.getLong("blackTimeMs", 0);
+            timeIncrementMs = prefs.getInt("timeIncrementMs", 0);
+
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void clearSavedGame() {
+        getSharedPreferences("chess_save", MODE_PRIVATE).edit().clear().apply();
+    }
+
+    // ============================================================
+    // СЧЁТ МАТЕРИАЛА
+    // ============================================================
+
+    private int getScoreValue(char piece) {
+        switch (Character.toLowerCase(piece)) {
+            case 'p': return 1;
+            case 'n': return 3;
+            case 'b': return 3;
+            case 'r': return 5;
+            case 'q': return 9;
+            case 'k': return 0;
+            default:  return 0;
+        }
+    }
+
+    private int calculateMaterialDiff() {
+        int diff = 0;
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                char piece = board[r][c];
+                if (piece == '.') continue;
+                int value = getScoreValue(piece);
+                if (Character.isUpperCase(piece)) diff += value;
+                else diff -= value;
+            }
+        }
+        return diff;
+    }
+
+    private String getAdvantageString() {
+        int diff = calculateMaterialDiff();
+        if (diff > 0) return "  •  +" + diff;
+        if (diff < 0) return "  •  " + diff;
+        return "";
+    }
+
+    // ============================================================
+    // СНИМКИ
+    // ============================================================
+
+    private static class GameSnapshot {
+        char[][] board;
+        boolean whiteTurn;
+        boolean whiteKingMoved;
+        boolean whiteRookLeftMoved;
+        boolean whiteRookRightMoved;
+        boolean blackKingMoved;
+        boolean blackRookLeftMoved;
+        boolean blackRookRightMoved;
+        int lastMoveFromRow;
+        int lastMoveFromCol;
+        int lastMoveToRow;
+        int lastMoveToCol;
+        int halfMovesSinceCaptureOrPawn;
+        StringBuilder capturedWhite;
+        StringBuilder capturedBlack;
+        int moveNumber;
+        List<String> positionHistory;
+        List<String> notationList;
+    }
+
+    private void saveSnapshot() {
+        GameSnapshot snap = new GameSnapshot();
+        snap.board = new char[BOARD_SIZE][BOARD_SIZE];
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                snap.board[r][c] = board[r][c];
+            }
+        }
+        snap.whiteTurn = whiteTurn;
+        snap.whiteKingMoved = whiteKingMoved;
+        snap.whiteRookLeftMoved = whiteRookLeftMoved;
+        snap.whiteRookRightMoved = whiteRookRightMoved;
+        snap.blackKingMoved = blackKingMoved;
+        snap.blackRookLeftMoved = blackRookLeftMoved;
+        snap.blackRookRightMoved = blackRookRightMoved;
+        snap.lastMoveFromRow = lastMoveFromRow;
+        snap.lastMoveFromCol = lastMoveFromCol;
+        snap.lastMoveToRow = lastMoveToRow;
+        snap.lastMoveToCol = lastMoveToCol;
+        snap.halfMovesSinceCaptureOrPawn = halfMovesSinceCaptureOrPawn;
+        snap.capturedWhite = new StringBuilder(capturedWhite.toString());
+        snap.capturedBlack = new StringBuilder(capturedBlack.toString());
+        snap.moveNumber = moveNumber;
+        snap.positionHistory = new ArrayList<>(positionHistory);
+        snap.notationList = new ArrayList<>(notationList);
+        history.add(snap);
+    }
+
+    private void restoreSnapshot(GameSnapshot snap) {
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                board[r][c] = snap.board[r][c];
+            }
+        }
+        whiteTurn = snap.whiteTurn;
+        whiteKingMoved = snap.whiteKingMoved;
+        whiteRookLeftMoved = snap.whiteRookLeftMoved;
+        whiteRookRightMoved = snap.whiteRookRightMoved;
+        blackKingMoved = snap.blackKingMoved;
+        blackRookLeftMoved = snap.blackRookLeftMoved;
+        blackRookRightMoved = snap.blackRookRightMoved;
+        lastMoveFromRow = snap.lastMoveFromRow;
+        lastMoveFromCol = snap.lastMoveFromCol;
+        lastMoveToRow = snap.lastMoveToRow;
+        lastMoveToCol = snap.lastMoveToCol;
+        halfMovesSinceCaptureOrPawn = snap.halfMovesSinceCaptureOrPawn;
+        capturedWhite = new StringBuilder(snap.capturedWhite.toString());
+        capturedBlack = new StringBuilder(snap.capturedBlack.toString());
+        moveNumber = snap.moveNumber;
+        positionHistory = new ArrayList<>(snap.positionHistory);
+        notationList = new ArrayList<>(snap.notationList);
+
+        renderBoard();
+        clearMoveHighlights();
+        clearSelection();
+        updateMoveCounter();
+        tvCapturedWhite.setText(capturedWhite.toString());
+        tvCapturedBlack.setText(capturedBlack.toString());
+        updateNotationDisplay();
+    }
+
+    private void undoMove() {
+        if (trainingMode) return;
+        if (gameOver) return;
+        if (viewIndex != -1) return;
+        if (history.size() < 2) return;
+
+        int stepsToUndo;
+        if (aiLevel == 0) {
+            stepsToUndo = 1;
+        } else {
+            boolean playerTurn = (whiteTurn != aiPlaysWhite);
+            stepsToUndo = playerTurn ? 2 : 1;
+        }
+        if (stepsToUndo >= history.size()) {
+            stepsToUndo = history.size() - 1;
+        }
+
+        for (int i = 0; i < stepsToUndo; i++) {
+            if (history.size() > 1) {
+                history.remove(history.size() - 1);
+            }
+        }
+
+        GameSnapshot prev = history.get(history.size() - 1);
+        restoreSnapshot(prev);
+
+        viewIndex = -1;
+        updateStatusWithCheck();
+
+        if (timerEnabled && !gameOver) {
+            startTimer();
+        }
+    }
+
+    private void prevMove() {
+        if (trainingMode) return;
+        if (history.isEmpty()) return;
+
+        if (viewIndex == -1) viewIndex = history.size() - 1;
+        if (viewIndex > 0) viewIndex--;
+
+        restoreSnapshot(history.get(viewIndex));
+        tvStatus.setText("Просмотр хода " + (viewIndex + 1) + " / " + history.size());
+    }
+
+    private void nextMove() {
+        if (trainingMode) return;
+        if (history.isEmpty()) return;
+        if (viewIndex == -1) return;
+
+        if (viewIndex < history.size() - 1) {
+            viewIndex++;
+            restoreSnapshot(history.get(viewIndex));
+            tvStatus.setText("Просмотр хода " + (viewIndex + 1) + " / " + history.size());
+        } else {
+            viewIndex = -1;
+            updateStatusWithCheck();
+        }
+    }
+
+    // ============================================================
+    // ДЕБЮТНАЯ КНИГА
+    // ============================================================
+
+    private void loadOpeningBook() {
+        try {
+            InputStream is = getAssets().open("openings.txt");
+            BufferedReader reader = new BufferedReader(new InputStreamReader(is));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#")) continue;
+                openingBook.add(line.split("\\s+"));
+            }
+            reader.close();
+        } catch (Exception e) {}
+    }
+
+    private int[] findBookMove() {
+        List<String> candidates = new ArrayList<>();
+        for (String[] line : openingBook) {
+            if (line.length <= currentGameMoves.size()) continue;
+            boolean matches = true;
+            for (int i = 0; i < currentGameMoves.size(); i++) {
+                if (!line[i].equals(currentGameMoves.get(i))) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) candidates.add(line[currentGameMoves.size()]);
+        }
+        if (candidates.isEmpty()) return null;
+        Random random = new Random();
+        String moveStr = candidates.get(random.nextInt(candidates.size()));
+        return parseMoveString(moveStr);
+    }
+
+    private int[] parseMoveString(String s) {
+        if (s.length() != 4) return null;
+        try {
+            int fromCol = s.charAt(0) - 'a';
+            int fromRow = 8 - (s.charAt(1) - '0');
+            int toCol = s.charAt(2) - 'a';
+            int toRow = 8 - (s.charAt(3) - '0');
+            return new int[]{fromRow, fromCol, toRow, toCol};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String moveToString(int fromRow, int fromCol, int toRow, int toCol) {
+        char fromFile = (char) ('a' + fromCol);
+        char toFile = (char) ('a' + toCol);
+        int fromRank = 8 - fromRow;
+        int toRank = 8 - toRow;
+        return "" + fromFile + fromRank + toFile + toRank;
+    }
+
+    // ============================================================
+    // ПАМЯТЬ TENSA
+    // ============================================================
+
+    private void loadTensaMemory() {
+        loadBakedMemory();
+        SharedPreferences prefs = getSharedPreferences("tensa_memory", MODE_PRIVATE);
+        parseMemoryInto(prefs.getString("memory_white", ""), tensaMemoryWhite);
+        parseMemoryInto(prefs.getString("memory_black", ""), tensaMemoryBlack);
+    }
+
+    private void parseMemoryInto(String data, HashMap<String, Integer> target) {
+        if (data == null || data.isEmpty()) return;
+        String[] entries = data.split(";");
+        for (String entry : entries) {
+            if (entry.isEmpty()) continue;
+            int idx = entry.lastIndexOf(':');
+            if (idx < 0) continue;
+            String key = entry.substring(0, idx);
+            try {
+                int score = Integer.parseInt(entry.substring(idx + 1));
+                int current = target.getOrDefault(key, 0);
+                int updated = Math.max(-10, Math.min(10, current + score));
+                target.put(key, updated);
+            } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    private void loadBakedMemory() {
+        try {
+            InputStream is = getAssets().open("tensa_memory.txt");
+            BufferedReader reader = new BufferedReader(new InputStreamReader(is));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty()) continue;
+                int idx = line.lastIndexOf(':');
+                if (idx < 0) continue;
+                String key = line.substring(0, idx);
+                try {
+                    int score = Integer.parseInt(line.substring(idx + 1));
+                    tensaMemoryWhite.put(key, score);
+                    tensaMemoryBlack.put(key, score);
+                } catch (NumberFormatException ignored) {}
+            }
+            reader.close();
+        } catch (Exception e) {}
+    }
+
+    private void saveTensaMemory() {
+        StringBuilder sbW = new StringBuilder();
+        for (Map.Entry<String, Integer> e : tensaMemoryWhite.entrySet()) {
+            sbW.append(e.getKey()).append(':').append(e.getValue()).append(';');
+        }
+        StringBuilder sbB = new StringBuilder();
+        for (Map.Entry<String, Integer> e : tensaMemoryBlack.entrySet()) {
+            sbB.append(e.getKey()).append(':').append(e.getValue()).append(';');
+        }
+        SharedPreferences prefs = getSharedPreferences("tensa_memory", MODE_PRIVATE);
+        prefs.edit()
+                .putString("memory_white", sbW.toString())
+                .putString("memory_black", sbB.toString())
+                .apply();
+    }
+
+    private String getPositionKey() {
+        StringBuilder sb = new StringBuilder();
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            int empty = 0;
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                char p = board[r][c];
+                if (p == '.') {
+                    empty++;
+                } else {
+                    if (empty > 0) {
+                        sb.append(empty);
+                        empty = 0;
+                    }
+                    sb.append(p);
+                }
+            }
+            if (empty > 0) sb.append(empty);
+            if (r < BOARD_SIZE - 1) sb.append('/');
+        }
+        sb.append(whiteTurn ? 'w' : 'b');
+        return sb.toString();
+    }
+
+    private String getMoveKey(int fromRow, int fromCol, int toRow, int toCol) {
+        return getPositionKey() + "_" + fromRow + fromCol + toRow + toCol;
+    }
+
+    private void learnFromGame(boolean whiteWon, boolean whiteLost) {
+        if (!tensaMoveKeysWhite.isEmpty()) {
+            if (whiteWon) {
+                int n = tensaMoveKeysWhite.size();
+                for (int i = Math.max(0, n - 5); i < n; i++) {
+                    String key = tensaMoveKeysWhite.get(i);
+                    int current = tensaMemoryWhite.getOrDefault(key, 0);
+                    tensaMemoryWhite.put(key, Math.min(10, current + 1));
+                }
+            } else if (whiteLost) {
+                int n = tensaMoveKeysWhite.size();
+                for (int i = Math.max(0, n - 2); i < n; i++) {
+                    String key = tensaMoveKeysWhite.get(i);
+                    int current = tensaMemoryWhite.getOrDefault(key, 0);
+                    tensaMemoryWhite.put(key, Math.max(-10, current - 5));
+                }
+            }
+        }
+
+        if (!tensaMoveKeysBlack.isEmpty()) {
+            if (whiteLost) {
+                int n = tensaMoveKeysBlack.size();
+                for (int i = Math.max(0, n - 5); i < n; i++) {
+                    String key = tensaMoveKeysBlack.get(i);
+                    int current = tensaMemoryBlack.getOrDefault(key, 0);
+                    tensaMemoryBlack.put(key, Math.min(10, current + 1));
+                }
+            } else if (whiteWon) {
+                int n = tensaMoveKeysBlack.size();
+                for (int i = Math.max(0, n - 2); i < n; i++) {
+                    String key = tensaMoveKeysBlack.get(i);
+                    int current = tensaMemoryBlack.getOrDefault(key, 0);
+                    tensaMemoryBlack.put(key, Math.max(-10, current - 5));
+                }
+            }
+        }
+        saveTensaMemory();
+    }
+
+    // ============================================================
+    // ИНИЦИАЛИЗАЦИЯ ДОСКИ
+    // ============================================================
+
+    private void setupInitialPosition() {
+        String[] initial = {
+                "rnbqkbnr",
+                "pppppppp",
+                "........",
+                "........",
+                "........",
+                "........",
+                "PPPPPPPP",
+                "RNBQKBNR"
+        };
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                board[row][col] = initial[row].charAt(col);
+            }
+        }
+
+        positionHistory.clear();
+        positionHistory.add(getPositionKey());
+        halfMovesSinceCaptureOrPawn = 0;
+
+        notationList.clear();
+
+        history.clear();
+        viewIndex = -1;
+        saveSnapshot();
+    }
+
+    private void createBoard() {
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int cellSize = screenWidth / BOARD_SIZE;
+
+        chessBoard.removeAllViews();
+
+        for (int screenRow = 0; screenRow < BOARD_SIZE; screenRow++) {
+            for (int screenCol = 0; screenCol < BOARD_SIZE; screenCol++) {
+
+                int row = flipped ? (7 - screenRow) : screenRow;
+                int col = flipped ? (7 - screenCol) : screenCol;
+
+                final FrameLayout cell = new FrameLayout(this);
+
+                GridLayout.LayoutParams params = new GridLayout.LayoutParams();
+                params.width = cellSize;
+                params.height = cellSize;
+                cell.setLayoutParams(params);
+
+                if ((row + col) % 2 == 0) {
+                    cell.setBackgroundColor(Color.parseColor(LIGHT_COLOR));
+                } else {
+                    cell.setBackgroundColor(Color.parseColor(DARK_COLOR));
+                }
+
+                final ImageView pieceView = new ImageView(this);
+                FrameLayout.LayoutParams imgParams = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT);
+                int pad = cellSize / 12;
+                imgParams.setMargins(pad, pad, pad, pad);
+                pieceView.setLayoutParams(imgParams);
+                pieceView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                cell.addView(pieceView);
+
+                cell.setTag(new int[]{row, col});
+
+                cell.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int[] coords = (int[]) v.getTag();
+                        onCellClicked(coords[0], coords[1]);
+                    }
+                });
+
+                cellsFrame[row][col] = cell;
+                cellsImage[row][col] = pieceView;
+
+                chessBoard.addView(cell);
+            }
+        }
+    }
+
+    private void renderBoard() {
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                ImageView iv = cellsImage[row][col];
+                char piece = board[row][col];
+
+                if (piece == '.') {
+                    iv.setImageDrawable(null);
+                    continue;
+                }
+
+                int resId = getPieceDrawable(piece);
+                if (resId != 0) {
+                    iv.setImageResource(resId);
+                } else {
+                    iv.setImageDrawable(null);
+                }
+            }
+        }
+    }
+
+    private int getPieceDrawable(char piece) {
+        switch (piece) {
+            case 'P': return R.drawable.wp;
+            case 'N': return R.drawable.wn;
+            case 'B': return R.drawable.wb;
+            case 'R': return R.drawable.wr;
+            case 'Q': return R.drawable.wq;
+            case 'K': return R.drawable.wk;
+            case 'p': return R.drawable.bp;
+            case 'n': return R.drawable.bn;
+            case 'b': return R.drawable.bb;
+            case 'r': return R.drawable.br;
+            case 'q': return R.drawable.bq;
+            case 'k': return R.drawable.bk;
+            default:  return 0;
+        }
+    }
+
+    // ============================================================
+    // ОБРАБОТКА КЛИКОВ
+    // ============================================================
+
+    private void onCellClicked(int row, int col) {
+        if (trainingMode) return;
+        if (gameOver) return;
+        if (viewIndex != -1) return;
+        if (aiLevel != 0 && whiteTurn == aiPlaysWhite) return;
+
+        char piece = board[row][col];
+
+        if (selectedRow == -1) {
+            if (piece != '.') {
+                boolean isWhite = Character.isUpperCase(piece);
+                if (isWhite == whiteTurn) {
+                    selectCell(row, col);
+                }
+            }
+            return;
+        }
+
+        int fromRow = selectedRow;
+        int fromCol = selectedCol;
+        char movingPiece = board[fromRow][fromCol];
+
+        if (fromRow == row && fromCol == col) {
+            clearMoveHighlights();
+            clearSelection();
+            return;
+        }
+
+        if (piece != '.' &&
+                Character.isUpperCase(piece) == Character.isUpperCase(movingPiece)) {
+            clearMoveHighlights();
+            clearSelection();
+            selectCell(row, col);
+            return;
+        }
+
+        boolean isBasicMove = canMove(fromRow, fromCol, row, col)
+                || isEnPassantCapture(fromRow, fromCol, row, col, movingPiece)
+                || isCastling(fromRow, fromCol, row, col, movingPiece);
+
+        boolean isLegal = isBasicMove && isMoveLegal(fromRow, fromCol, row, col);
+
+        if (isLegal) {
+            if (!isPlayerMakingMoves) {
+                isPlayerMakingMoves = true;
+                if (hiddenAchievementTimer != null) {
+                    hiddenAchievementTimer.cancel();
+                    hiddenAchievementTimer = null;
+                }
+            }
+            movePiece(fromRow, fromCol, row, col);
+        } else {
+            clearMoveHighlights();
+            clearSelection();
+        }
+    }
+
+    // ============================================================
+    // ПЕРЕМЕЩЕНИЕ
+    // ============================================================
+
+    private void movePiece(int fromRow, int fromCol, int toRow, int toCol) {
+        if (!trainingMode) {
+            String notation = generateMoveNotation(fromRow, fromCol, toRow, toCol);
+            notationList.add(notation);
+        }
+
+        char movingPiece = board[fromRow][fromCol];
+
+        if (isOnlineMode && (Character.isUpperCase(movingPiece) == !flipped)) {
+            OnlineManager.getInstance().sendMove(fromRow, fromCol, toRow, toCol);
+        }
+
+        boolean isEnPassant = isEnPassantCapture(fromRow, fromCol, toRow, toCol, movingPiece);
+
+        char capturedPiece = '.';
+        if (isEnPassant) {
+            capturedPiece = board[fromRow][toCol];
+            board[fromRow][toCol] = '.';
+        } else if (board[toRow][toCol] != '.') {
+            capturedPiece = board[toRow][toCol];
+        }
+
+        if (isCastling(fromRow, fromCol, toRow, toCol, movingPiece)) {
+            moveRookForCastling(fromRow, fromCol, toRow, toCol);
+        }
+
+        board[toRow][toCol] = movingPiece;
+        board[fromRow][fromCol] = '.';
+
+        currentGameMoves.add(moveToString(fromRow, fromCol, toRow, toCol));
+
+        lastMoveFromRow = fromRow;
+        lastMoveFromCol = fromCol;
+        lastMoveToRow = toRow;
+        lastMoveToCol = toCol;
+
+        updateCastlingFlags(fromRow, fromCol);
+
+        if (capturedPiece != '.' || Character.toLowerCase(movingPiece) == 'p') {
+            halfMovesSinceCaptureOrPawn = 0;
+        } else {
+            halfMovesSinceCaptureOrPawn++;
+        }
+
+        if (capturedPiece != '.') {
+            updateCaptured(capturedPiece);
+            if (!trainingMode && aiLevel != 0 && whiteTurn != aiPlaysWhite) {
+                showBotPhrase(aiLevel, true);
+            }
+        }
+
+        clearMoveHighlights();
+        clearSelection();
+
+        cellsImage[toRow][toCol].setAlpha(0f);
+        animateMove(fromRow, fromCol, toRow, toCol, movingPiece);
+
+        moveNumber++;
+        updateMoveCounter();
+
+        boolean isWhitePawn = (movingPiece == 'P' && toRow == 0);
+        boolean isBlackPawn = (movingPiece == 'p' && toRow == 7);
+
+        final char finalCapturedPiece = capturedPiece;
+
+        if (isWhitePawn || isBlackPawn) {
+            boolean botMove;
+            if (trainingMode) {
+                botMove = true;
+            } else if (aiLevel == 0) {
+                botMove = false;
+            } else {
+                boolean playerIsWhite = !aiPlaysWhite;
+                botMove = (whiteTurn != playerIsWhite);
+            }
+
+            if (botMove) {
+                board[toRow][toCol] = isWhitePawn ? 'Q' : 'q';
+                renderBoard();
+                addIncrement(whiteTurn);
+                whiteTurn = !whiteTurn;
+                positionHistory.add(getPositionKey());
+                if (!trainingMode) saveSnapshot();
+                updateStatusWithCheck();
+                if (!trainingMode) updateNotationDisplay();
+                if (timerEnabled && !gameOver && moveNumber >= 1) startTimer();
+                if (!trainingMode) saveGameState();
+                cellsFrame[toRow][toCol].postDelayed(() -> {
+                    // --- БЛОК ЗВУКОВ ---
+                    if (soundManager != null) {
+                        if (isKingInCheck(!whiteTurn)) {
+                            if (!hasAnyLegalMove(!whiteTurn)) {
+                                soundManager.playMate();
+                            } else {
+                                soundManager.playCheck();
+                            }
+                        } else if (isEnPassant || finalCapturedPiece != '.') {
+                            soundManager.playCapture();
+                        } else if (Math.abs(toCol - fromCol) == 2 && Character.toLowerCase(movingPiece) == 'k') {
+                            soundManager.playCastle();
+                        } else {
+                            soundManager.playMove();
+                        }
+                    }
+                    // -------------------
+                    checkGameEnd();
+                    if (trainingMode) {
+                        makeTrainingMove();
+                    } else {
+                        maybeAIMove();
+                    }
+                }, ANIM_DURATION);
+            } else {
+                cellsFrame[toRow][toCol].postDelayed(() ->
+                        showPromotionDialog(toRow, toCol, isWhitePawn), ANIM_DURATION);
+            }
+        } else {
+            addIncrement(whiteTurn);
+            whiteTurn = !whiteTurn;
+            positionHistory.add(getPositionKey());
+            if (!trainingMode) saveSnapshot();
+            updateStatusWithCheck();
+            if (!trainingMode) updateNotationDisplay();
+            if (timerEnabled && !gameOver && moveNumber >= 1) startTimer();
+            if (!trainingMode) saveGameState();
+            cellsFrame[toRow][toCol].postDelayed(() -> {
+                checkGameEnd();
+                if (trainingMode) {
+                    makeTrainingMove();
+                } else {
+                    maybeAIMove();
+                }
+            }, ANIM_DURATION);
+        }
+    }
+
+    private void animateMove(int fromRow, int fromCol, int toRow, int toCol, char piece) {
+        FrameLayout fromCell = cellsFrame[fromRow][fromCol];
+        FrameLayout toCell = cellsFrame[toRow][toCol];
+
+        cellsImage[fromRow][fromCol].setImageDrawable(null);
+
+        final ImageView phantom = new ImageView(this);
+        int resId = getPieceDrawable(piece);
+        if (resId != 0) {
+            phantom.setImageResource(resId);
+        }
+        phantom.setScaleType(ImageView.ScaleType.FIT_CENTER);
+
+        int cellSize = fromCell.getLayoutParams().width;
+        int pad = cellSize / 12;
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(cellSize, cellSize);
+        params.setMargins(pad, pad, pad, pad);
+        phantom.setLayoutParams(params);
+
+        int[] fromLoc = new int[2];
+        int[] toLoc = new int[2];
+        fromCell.getLocationInWindow(fromLoc);
+        toCell.getLocationInWindow(toLoc);
+
+        int[] rootLoc = new int[2];
+        rootLayout.getLocationInWindow(rootLoc);
+
+        float startX = fromLoc[0] - rootLoc[0];
+        float startY = fromLoc[1] - rootLoc[1];
+        float endX = toLoc[0] - rootLoc[0];
+        float endY = toLoc[1] - rootLoc[1];
+
+        rootLayout.addView(phantom);
+        phantom.setX(startX);
+        phantom.setY(startY);
+
+        phantom.animate()
+                .x(endX)
+                .y(endY)
+                .setDuration(ANIM_DURATION)
+                .withEndAction(() -> {
+                    if (phantom.getParent() != null) {
+                        ((ViewGroup) phantom.getParent()).removeView(phantom);
+                    }
+                    cellsImage[toRow][toCol].setAlpha(1f);
+                    renderBoard();
+                    applyLastMoveHighlight();
+                })
+                .start();
+    }
+
+    // ============================================================
+    // ВЫДЕЛЕНИЕ
+    // ============================================================
+
+    private void selectCell(int row, int col) {
+        selectedRow = row;
+        selectedCol = col;
+        cellsFrame[row][col].setBackgroundColor(Color.parseColor(HIGHLIGHT_COLOR));
+        highlightPossibleMoves(row, col);
+    }
+
+    private void clearSelection() {
+        if (selectedRow == -1) return;
+
+        int row = selectedRow;
+        int col = selectedCol;
+
+        if ((row + col) % 2 == 0) {
+            cellsFrame[row][col].setBackgroundColor(Color.parseColor(LIGHT_COLOR));
+        } else {
+            cellsFrame[row][col].setBackgroundColor(Color.parseColor(DARK_COLOR));
+        }
+
+        selectedRow = -1;
+        selectedCol = -1;
+    }
+
+    private void highlightPossibleMoves(int fromRow, int fromCol) {
+        char piece = board[fromRow][fromCol];
+        int cellSize = cellsFrame[fromRow][fromCol].getLayoutParams().width;
+
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                if (r == fromRow && c == fromCol) continue;
+
+                boolean isBasic = canMove(fromRow, fromCol, r, c)
+                        || isEnPassantCapture(fromRow, fromCol, r, c, piece)
+                        || isCastling(fromRow, fromCol, r, c, piece);
+
+                if (!isBasic) continue;
+                if (!isMoveLegal(fromRow, fromCol, r, c)) continue;
+
+                if (board[r][c] != '.') {
+                    cellsFrame[r][c].setForeground(
+                            createRingDrawable(cellSize, CAPTURE_RING_COLOR));
+                } else {
+                    cellsFrame[r][c].setForeground(
+                            createDotDrawable(cellSize, MOVE_DOT_COLOR));
+                }
+            }
+        }
+    }
+
+    private void clearMoveHighlights() {
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                cellsFrame[r][c].setForeground(null);
+            }
+        }
+        applyLastMoveHighlight();
+    }
+
+    private void applyLastMoveHighlight() {
+        if (lastMoveFromRow == -1) return;
+
+        int cellSize = cellsFrame[0][0].getLayoutParams().width;
+
+        cellsFrame[lastMoveFromRow][lastMoveFromCol].setForeground(
+                createRectDrawable(cellSize, LAST_MOVE_COLOR));
+        cellsFrame[lastMoveToRow][lastMoveToCol].setForeground(
+                createRectDrawable(cellSize, LAST_MOVE_COLOR));
+    }
+
+    // ============================================================
+    // DRAWABLE
+    // ============================================================
+
+    private Drawable createDotDrawable(int cellSize, String colorHex) {
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(Color.parseColor(colorHex));
+        int dotSize = cellSize / 3;
+        dot.setSize(dotSize, dotSize);
+        int inset = (cellSize - dotSize) / 2;
+        return new InsetDrawable(dot, inset, inset, inset, inset);
+    }
+
+    private Drawable createRingDrawable(int cellSize, String colorHex) {
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(Color.TRANSPARENT);
+        ring.setStroke(6, Color.parseColor(colorHex));
+        int ringSize = (int) (cellSize * 0.9);
+        ring.setSize(ringSize, ringSize);
+        int inset = (cellSize - ringSize) / 2;
+        return new InsetDrawable(ring, inset, inset, inset, inset);
+    }
+
+    private Drawable createRectDrawable(int cellSize, String colorHex) {
+        GradientDrawable rect = new GradientDrawable();
+        rect.setShape(GradientDrawable.RECTANGLE);
+        rect.setColor(Color.parseColor(colorHex));
+        rect.setSize(cellSize, cellSize);
+        return rect;
+    }
+
+    // ============================================================
+    // ПРАВИЛА ХОДОВ
+    // ============================================================
+
+    private boolean canMove(int fromRow, int fromCol, int toRow, int toCol) {
+        char piece = board[fromRow][fromCol];
+        char target = board[toRow][toCol];
+        if (target != '.' &&
+                Character.isUpperCase(target) == Character.isUpperCase(piece)) {
+            return false;
+        }
+        switch (Character.toLowerCase(piece)) {
+            case 'p': return canPawnMove(fromRow, fromCol, toRow, toCol, piece);
+            case 'r': return canRookMove(fromRow, fromCol, toRow, toCol);
+            case 'n': return canKnightMove(fromRow, fromCol, toRow, toCol);
+            case 'b': return canBishopMove(fromRow, fromCol, toRow, toCol);
+            case 'q': return canQueenMove(fromRow, fromCol, toRow, toCol);
+            case 'k': return canKingMove(fromRow, fromCol, toRow, toCol);
+            default:  return false;
+        }
+    }
+
+    private boolean canPawnMove(int fromRow, int fromCol, int toRow, int toCol, char piece) {
+        boolean isWhite = Character.isUpperCase(piece);
+        int direction = isWhite ? -1 : 1;
+        int startRow = isWhite ? 6 : 1;
+        int dRow = toRow - fromRow;
+        int dCol = toCol - fromCol;
+        char target = board[toRow][toCol];
+
+        if (dCol == 0 && dRow == direction) return target == '.';
+        if (dCol == 0 && dRow == 2 * direction && fromRow == startRow) {
+            int midRow = fromRow + direction;
+            return board[midRow][fromCol] == '.' && target == '.';
+        }
+        if (Math.abs(dCol) == 1 && dRow == direction) {
+            return target != '.' && Character.isUpperCase(target) != isWhite;
+        }
+        if (isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)) return true;
+        return false;
+    }
+
+    private boolean canRookMove(int fromRow, int fromCol, int toRow, int toCol) {
+        if (fromRow != toRow && fromCol != toCol) return false;
+        return isPathClear(fromRow, fromCol, toRow, toCol);
+    }
+
+    private boolean canKnightMove(int fromRow, int fromCol, int toRow, int toCol) {
+        int dRow = Math.abs(toRow - fromRow);
+        int dCol = Math.abs(toCol - fromCol);
+        return (dRow == 2 && dCol == 1) || (dRow == 1 && dCol == 2);
+    }
+
+    private boolean canBishopMove(int fromRow, int fromCol, int toRow, int toCol) {
+        int dRow = Math.abs(toRow - fromRow);
+        int dCol = Math.abs(toCol - fromCol);
+        if (dRow != dCol) return false;
+        return isPathClear(fromRow, fromCol, toRow, toCol);
+    }
+
+    private boolean canQueenMove(int fromRow, int fromCol, int toRow, int toCol) {
+        return canRookMove(fromRow, fromCol, toRow, toCol)
+                || canBishopMove(fromRow, fromCol, toRow, toCol);
+    }
+
+    private boolean canKingMove(int fromRow, int fromCol, int toRow, int toCol) {
+        int dRow = Math.abs(toRow - fromRow);
+        int dCol = Math.abs(toCol - fromCol);
+        return dRow <= 1 && dCol <= 1 && (dRow + dCol) > 0;
+    }
+
+    private boolean isPathClear(int fromRow, int fromCol, int toRow, int toCol) {
+        int dRow = Integer.signum(toRow - fromRow);
+        int dCol = Integer.signum(toCol - fromCol);
+        int r = fromRow + dRow;
+        int c = fromCol + dCol;
+        while (r != toRow || c != toCol) {
+            if (board[r][c] != '.') return false;
+            r += dRow;
+            c += dCol;
+        }
+        return true;
+    }
+
+    private boolean isEnPassantCapture(int fromRow, int fromCol, int toRow, int toCol, char piece) {
+        if (Character.toLowerCase(piece) != 'p') return false;
+        boolean isWhite = Character.isUpperCase(piece);
+        int direction = isWhite ? -1 : 1;
+        int dRow = toRow - fromRow;
+        int dCol = toCol - fromCol;
+        if (Math.abs(dCol) != 1 || dRow != direction) return false;
+        if (board[toRow][toCol] != '.') return false;
+        if (lastMoveFromRow == -1) return false;
+        char lastMovedPiece = board[lastMoveToRow][lastMoveToCol];
+        if (Character.toLowerCase(lastMovedPiece) != 'p') return false;
+        int lastMoveDistance = Math.abs(lastMoveToRow - lastMoveFromRow);
+        if (lastMoveDistance != 2) return false;
+        if (lastMoveToCol != toCol || lastMoveToRow != fromRow) return false;
+        return true;
+    }
+
+    private void updateCastlingFlags(int fromRow, int fromCol) {
+        if (fromRow == 7 && fromCol == 4) whiteKingMoved = true;
+        if (fromRow == 0 && fromCol == 4) blackKingMoved = true;
+        if (fromRow == 7 && fromCol == 0) whiteRookLeftMoved = true;
+        if (fromRow == 7 && fromCol == 7) whiteRookRightMoved = true;
+        if (fromRow == 0 && fromCol == 0) blackRookLeftMoved = true;
+        if (fromRow == 0 && fromCol == 7) blackRookRightMoved = true;
+    }
+
+    private boolean isCastling(int fromRow, int fromCol, int toRow, int toCol, char piece) {
+        if (Character.toLowerCase(piece) != 'k') return false;
+        boolean isWhite = Character.isUpperCase(piece);
+        int expectedRow = isWhite ? 7 : 0;
+        if (fromRow != expectedRow || fromCol != 4) return false;
+        if (fromRow != toRow) return false;
+        if (Math.abs(toCol - fromCol) != 2) return false;
+        boolean isShort = (toCol == 6);
+        if (isWhite && whiteKingMoved) return false;
+        if (!isWhite && blackKingMoved) return false;
+        if (isWhite) {
+            if (isShort && whiteRookRightMoved) return false;
+            if (!isShort && whiteRookLeftMoved) return false;
+        } else {
+            if (isShort && blackRookRightMoved) return false;
+            if (!isShort && blackRookLeftMoved) return false;
+        }
+        int rookCol = isShort ? 7 : 0;
+        char rook = board[expectedRow][rookCol];
+        char expectedRook = isWhite ? 'R' : 'r';
+        if (rook != expectedRook) return false;
+        int startCol = Math.min(fromCol, rookCol) + 1;
+        int endCol = Math.max(fromCol, rookCol);
+        for (int c = startCol; c < endCol; c++) {
+            if (board[expectedRow][c] != '.') return false;
+        }
+        if (isKingInCheck(isWhite)) return false;
+        int step = isShort ? 1 : -1;
+        for (int c = fromCol; c != toCol; c += step) {
+            if (isSquareAttacked(expectedRow, c, !isWhite)) return false;
+        }
+        if (isSquareAttacked(expectedRow, toCol, !isWhite)) return false;
+        return true;
+    }
+
+    private void moveRookForCastling(int fromRow, int fromCol, int toRow, int toCol) {
+        int row = fromRow;
+        if (toCol == 6) {
+            board[row][5] = board[row][7];
+            board[row][7] = '.';
+        } else {
+            board[row][3] = board[row][0];
+            board[row][0] = '.';
+        }
+    }
+
+    private boolean isSquareAttacked(int targetRow, int targetCol, boolean byWhite) {
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                char piece = board[r][c];
+                if (piece == '.') continue;
+                boolean pieceIsWhite = Character.isUpperCase(piece);
+                if (pieceIsWhite != byWhite) continue;
+                if (canMove(r, c, targetRow, targetCol)) return true;
+            }
+        }
+        return false;
+    }
+
+    private int[] findKing(boolean isWhite) {
+        char king = isWhite ? 'K' : 'k';
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                if (board[r][c] == king) return new int[]{r, c};
+            }
+        }
+        return null;
+    }
+
+    public boolean isKingInCheck(boolean isWhite) {
+        int[] kingPos = findKing(isWhite);
+        if (kingPos == null) return false;
+        return isSquareAttacked(kingPos[0], kingPos[1], !isWhite);
+    }
+
+    private boolean isMoveLegal(int fromRow, int fromCol, int toRow, int toCol) {
+        char piece = board[fromRow][fromCol];
+        boolean isWhite = Character.isUpperCase(piece);
+        char captured = board[toRow][toCol];
+        board[toRow][toCol] = piece;
+        board[fromRow][fromCol] = '.';
+        boolean kingInCheck = isKingInCheck(isWhite);
+        board[fromRow][fromCol] = piece;
+        board[toRow][toCol] = captured;
+        return !kingInCheck;
+    }
+
+    private boolean hasAnyLegalMove(boolean isWhite) {
+        for (int fromRow = 0; fromRow < BOARD_SIZE; fromRow++) {
+            for (int fromCol = 0; fromCol < BOARD_SIZE; fromCol++) {
+                char piece = board[fromRow][fromCol];
+                if (piece == '.') continue;
+                if (Character.isUpperCase(piece) != isWhite) continue;
+                for (int toRow = 0; toRow < BOARD_SIZE; toRow++) {
+                    for (int toCol = 0; toCol < BOARD_SIZE; toCol++) {
+                        if (fromRow == toRow && fromCol == toCol) continue;
+                        boolean isBasic = canMove(fromRow, fromCol, toRow, toCol)
+                                || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece);
+                        if (!isBasic) continue;
+                        if (isMoveLegal(fromRow, fromCol, toRow, toCol)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isInsufficientMaterial() {
+        List<Character> pieces = new ArrayList<>();
+        List<int[]> piecePositions = new ArrayList<>();
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                char p = board[r][c];
+                if (p == '.' || Character.toLowerCase(p) == 'k') continue;
+                pieces.add(p);
+                piecePositions.add(new int[]{r, c});
+            }
+        }
+        if (pieces.isEmpty()) return true;
+        if (pieces.size() == 1) {
+            char p = Character.toLowerCase(pieces.get(0));
+            return p == 'b' || p == 'n';
+        }
+        if (pieces.size() == 2) {
+            char p1 = Character.toLowerCase(pieces.get(0));
+            char p2 = Character.toLowerCase(pieces.get(1));
+            if (p1 == 'b' && p2 == 'b') {
+                int[] pos1 = piecePositions.get(0);
+                int[] pos2 = piecePositions.get(1);
+                boolean color1 = (pos1[0] + pos1[1]) % 2 == 0;
+                boolean color2 = (pos2[0] + pos2[1]) % 2 == 0;
+                return color1 == color2;
+            }
+        }
+        return false;
+    }
+
+    private boolean isThreefoldRepetition() {
+        String current = getPositionKey();
+        int count = 0;
+        for (String pos : positionHistory) {
+            if (pos.equals(current)) count++;
+        }
+        return count >= REPETITION_LIMIT;
+    }
+
+    private boolean isFiftyMoveRule() {
+        return halfMovesSinceCaptureOrPawn >= FIFTY_MOVE_LIMIT;
+    }
+
+    private void checkGameEnd() {
+        boolean currentIsWhite = whiteTurn;
+        boolean hasMove = hasAnyLegalMove(currentIsWhite);
+
+        if (hasMove) {
+            if (isInsufficientMaterial()) {
+                gameOver = true;
+                stopTimer();
+                if (!trainingMode) tvStatus.setText("Ничья. Недостаточно материала");
+                handleDraw();
+                return;
+            }
+            if (isThreefoldRepetition()) {
+                gameOver = true;
+                stopTimer();
+                if (!trainingMode) tvStatus.setText("Ничья. Троекратное повторение");
+                handleDraw();
+                return;
+            }
+            if (isFiftyMoveRule()) {
+                gameOver = true;
+                stopTimer();
+                if (!trainingMode) tvStatus.setText("Ничья. Правило 50 ходов");
+                handleDraw();
+                return;
+            }
+            if (!trainingMode) updateStatusWithCheck();
+        } else {
+            gameOver = true;
+            stopTimer();
+            clearSavedGame();
+
+            boolean whiteWon = false;
+            boolean whiteLost = false;
+
+            if (isKingInCheck(currentIsWhite)) {
+                boolean winnerIsWhite = !currentIsWhite;
+                if (winnerIsWhite) {
+                    tvStatus.setText("МАТ! Победили белые");
+                    whiteWon = true;
+                } else {
+                    tvStatus.setText("МАТ! Победили чёрные");
+                    whiteLost = true;
+                }
+            } else {
+                tvStatus.setText("Пат. Ничья");
+            }
+
+            if (trainingMode) {
+                onTrainingGameEnd(whiteWon, whiteLost);
+            } else if (aiLevel == 4) {
+                learnFromGame(whiteWon, whiteLost);
+            }
+        }
+    }
+
+    private void handleDraw() {
+        if (trainingMode) {
+            onTrainingGameEnd(false, false);
+        }
+    }
+
+    // ============================================================
+    // НОТАЦИЯ
+    // ============================================================
+
+    private String generateMoveNotation(int fromRow, int fromCol, int toRow, int toCol) {
+        char piece = board[fromRow][fromCol];
+        char captured = board[toRow][toCol];
+
+        if (Character.toLowerCase(piece) == 'k') {
+            int dCol = toCol - fromCol;
+            if (Math.abs(dCol) == 2) return (dCol > 0) ? "O-O" : "O-O-O";
+        }
+
+        StringBuilder sb = new StringBuilder();
+        char lower = Character.toLowerCase(piece);
+
+        if (lower == 'p') {
+            if (captured != '.' || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)) {
+                sb.append((char) ('a' + fromCol));
+                sb.append('x');
+            }
+        } else {
+            sb.append(Character.toUpperCase(lower));
+            boolean needFile = false;
+            boolean needRank = false;
+            for (int r = 0; r < BOARD_SIZE; r++) {
+                for (int c = 0; c < BOARD_SIZE; c++) {
+                    if (r == fromRow && c == fromCol) continue;
+                    char other = board[r][c];
+                    if (other == '.' || Character.toLowerCase(other) != lower) continue;
+                    if (Character.isUpperCase(other) != Character.isUpperCase(piece)) continue;
+                    if (canMove(r, c, toRow, toCol) && isMoveLegal(r, c, toRow, toCol)) {
+                        if (c == fromCol) needRank = true;
+                        else needFile = true;
+                    }
+                }
+            }
+            if (needFile) sb.append((char) ('a' + fromCol));
+            else if (needRank) sb.append(8 - fromRow);
+            if (captured != '.' || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)) {
+                sb.append('x');
+            }
+        }
+
+        sb.append((char) ('a' + toCol));
+        sb.append(8 - toRow);
+
+        char lowerMoving = Character.toLowerCase(piece);
+        if (lowerMoving == 'p' && (toRow == 0 || toRow == 7)) {
+            sb.append("=Q");
+        }
+
+        char movingPiece = board[fromRow][fromCol];
+        char capturedReal = board[toRow][toCol];
+
+        char enPassantCaptured = '.';
+        boolean isEnPassant = isEnPassantCapture(fromRow, fromCol, toRow, toCol, movingPiece);
+        if (isEnPassant) {
+            enPassantCaptured = board[fromRow][toCol];
+            board[fromRow][toCol] = '.';
+        }
+
+        boolean isCastlingMove = false;
+        if (Character.toLowerCase(movingPiece) == 'k' && Math.abs(toCol - fromCol) == 2) {
+            isCastlingMove = true;
+            if (toCol > fromCol) {
+                board[fromRow][5] = board[fromRow][7];
+                board[fromRow][7] = '.';
+            } else {
+                board[fromRow][3] = board[fromRow][0];
+                board[fromRow][0] = '.';
+            }
+        }
+
+        board[toRow][toCol] = movingPiece;
+        board[fromRow][fromCol] = '.';
+
+        boolean isWhiteMoved = Character.isUpperCase(movingPiece);
+        boolean opponentInCheck = isKingInCheck(!isWhiteMoved);
+        boolean opponentHasMoves = hasAnyLegalMove(!isWhiteMoved);
+
+        if (opponentInCheck) {
+            if (!opponentHasMoves) sb.append('#');
+            else sb.append('+');
+        }
+
+        board[fromRow][fromCol] = movingPiece;
+        board[toRow][toCol] = capturedReal;
+        if (isEnPassant) board[fromRow][toCol] = enPassantCaptured;
+        if (isCastlingMove) {
+            if (toCol > fromCol) {
+                board[fromRow][7] = board[fromRow][5];
+                board[fromRow][5] = '.';
+            } else {
+                board[fromRow][0] = board[fromRow][3];
+                board[fromRow][3] = '.';
+            }
+        }
+
+        return sb.toString();
+    }
+
+    private void updateNotationDisplay() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < notationList.size(); i++) {
+            if (i % 2 == 0) sb.append((i / 2 + 1)).append(". ");
+            sb.append(notationList.get(i));
+            sb.append(" ");
+            if (i % 2 == 1) sb.append("\n");
+        }
+        tvNotation.setText(sb.toString());
+        scrollNotation.post(() -> scrollNotation.fullScroll(View.FOCUS_DOWN));
+    }
+
+    // ============================================================
+    // PGN
+    // ============================================================
+
+    private void exportPgn() {
+        if (notationList.isEmpty()) {
+            android.widget.Toast.makeText(this, "Нет ходов для экспорта",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String result = "*";
+        if (gameOver) {
+            String status = tvStatus.getText().toString();
+            if (status.contains("белые")) result = "1-0";
+            else if (status.contains("чёрные")) result = "0-1";
+            else if (status.contains("Ничья") || status.contains("Пат")) result = "1/2-1/2";
+        }
+
+        StringBuilder pgn = new StringBuilder();
+        pgn.append("[Event \"Casual Game\"]\n");
+        pgn.append("[Site \"Android Chess App\"]\n");
+        pgn.append("[Date \"").append(getCurrentDate()).append("\"]\n");
+        pgn.append("[Round \"-\"]\n");
+        pgn.append("[White \"Player 1\"]\n");
+        pgn.append("[Black \"Player 2\"]\n");
+        pgn.append("[Result \"").append(result).append("\"]\n\n");
+
+        for (int i = 0; i < notationList.size(); i++) {
+            if (i % 2 == 0) pgn.append((i / 2 + 1)).append(". ");
+            pgn.append(notationList.get(i)).append(" ");
+        }
+        pgn.append(result);
+
+        showExportDialog(pgn.toString());
+    }
+
+    private String getCurrentDate() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        return String.format(Locale.getDefault(), "%04d.%02d.%02d",
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH));
+    }
+
+    private void showExportDialog(String pgn) {
+        new AlertDialog.Builder(this)
+                .setTitle("Экспорт PGN")
+                .setMessage("Что сделать с партией?")
+                .setPositiveButton("Поделиться", (dialog, which) -> sharePgn(pgn))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void sharePgn(String pgn) {
+        Intent shareIntent = new Intent(Intent.ACTION_SEND);
+        shareIntent.setType("text/plain");
+        shareIntent.putExtra(Intent.EXTRA_SUBJECT, "Шахматная партия");
+        shareIntent.putExtra(Intent.EXTRA_TEXT, pgn);
+        startActivity(Intent.createChooser(shareIntent, "Поделиться партией"));
+    }
+
+    // ============================================================
+    // ПРЕВРАЩЕНИЕ
+    // ============================================================
+
+    private void showPromotionDialog(int row, int col, boolean isWhite) {
+        final char[] pieces = isWhite
+                ? new char[]{'Q', 'R', 'B', 'N'}
+                : new char[]{'q', 'r', 'b', 'n'};
+        final String[] names = {"Ферзь", "Ладья", "Слон", "Конь"};
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Превращение пешки");
+        builder.setCancelable(false);
+        builder.setItems(names, (dialog, which) -> {
+            board[row][col] = pieces[which];
+            if (soundManager != null) soundManager.playPromotion();
+
+            if (!trainingMode && !notationList.isEmpty()) {
+                String last = notationList.get(notationList.size() - 1);
+                char newPiece = Character.toUpperCase(pieces[which]);
+                last = last.replace("=Q", "=" + newPiece);
+                notationList.set(notationList.size() - 1, last);
+            }
+
+            renderBoard();
+            addIncrement(whiteTurn);
+            whiteTurn = !whiteTurn;
+            positionHistory.add(getPositionKey());
+            if (!trainingMode) saveSnapshot();
+            updateStatusWithCheck();
+            if (!trainingMode) updateNotationDisplay();
+            if (timerEnabled && !gameOver && moveNumber >= 1) startTimer();
+            if (!trainingMode) saveGameState();
+            checkGameEnd();
+            if (trainingMode) makeTrainingMove();
+            else maybeAIMove();
+        });
+        builder.show();
+    }
+
+    // ============================================================
+    // ВСПОМОГАТЕЛЬНЫЕ
+    // ============================================================
+
+    private void updateStatus() {
+        String advantage = getAdvantageString();
+        if (whiteTurn) tvStatus.setText("Ход белых" + advantage);
+        else tvStatus.setText("Ход чёрных" + advantage);
+    }
+
+    private void updateStatusWithCheck() {
+        boolean currentPlayerIsWhite = whiteTurn;
+        String advantage = getAdvantageString();
+        if (isKingInCheck(currentPlayerIsWhite)) {
+            if (currentPlayerIsWhite) tvStatus.setText("Ход белых — ШАХ!" + advantage);
+            else tvStatus.setText("Ход чёрных — ШАХ!" + advantage);
+        } else {
+            updateStatus();
+        }
+    }
+
+    private void updateCaptured(char capturedPiece) {
+        String symbol = getPieceSymbol(capturedPiece);
+        if (Character.isUpperCase(capturedPiece)) {
+            capturedWhite.append(symbol);
+            tvCapturedWhite.setText(capturedWhite.toString());
+        } else {
+            capturedBlack.append(symbol);
+            tvCapturedBlack.setText(capturedBlack.toString());
+        }
+    }
+
+    private String getPieceSymbol(char piece) {
+        switch (piece) {
+            case 'K': return "\u2654";
+            case 'Q': return "\u2655";
+            case 'R': return "\u2656";
+            case 'B': return "\u2657";
+            case 'N': return "\u2658";
+            case 'P': return "\u2659";
+            case 'k': return "\u265A";
+            case 'q': return "\u265B";
+            case 'r': return "\u265C";
+            case 'b': return "\u265D";
+            case 'n': return "\u265E";
+            case 'p': return "\u265F";
+            default:  return "";
+        }
+    }
+
+    private void updateMoveCounter() {
+        tvMoveCounter.setText("Ход №" + moveNumber);
+    }
+
+    private void resetCounters() {
+        moveNumber = 0;
+        capturedWhite.setLength(0);
+        capturedBlack.setLength(0);
+        tvCapturedWhite.setText("");
+        tvCapturedBlack.setText("");
+        updateMoveCounter();
+    }
+
+    // ============================================================
+    // КНОПКИ
+    // ============================================================
+
+    private void startNewGame() {
+        stopTimer();
+        clearSavedGame();
+        resetCounters();
+        setupInitialPosition();
+
+        tensaMoveKeysWhite.clear();
+        tensaMoveKeysBlack.clear();
+        currentGameMoves.clear();
+        isPlayerMakingMoves = false;
+
+        lastMoveFromRow = -1;
+        lastMoveFromCol = -1;
+        lastMoveToRow = -1;
+        lastMoveToCol = -1;
+
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                cellsFrame[r][c].setForeground(null);
+            }
+        }
+
+        clearSelection();
+
+        whiteTurn = true;
+        gameOver = false;
+
+        whiteKingMoved = false;
+        whiteRookLeftMoved = false;
+        whiteRookRightMoved = false;
+        blackKingMoved = false;
+        blackRookLeftMoved = false;
+        blackRookRightMoved = false;
+
+        if (timerEnabled) {
+            Intent intent = getIntent();
+            int timeBaseSeconds = intent.getIntExtra(MenuActivity.EXTRA_TIME_BASE, 0);
+            whiteTimeMs = timeBaseSeconds * 1000L;
+            blackTimeMs = timeBaseSeconds * 1000L;
+            updateTimerDisplay();
+        }
+
+        renderBoard();
+        applyLastMoveHighlight();
+        updateNotationDisplay();
+        updateStatusWithCheck();
+        checkGameEnd();
+
+        if (!trainingMode) {
+            if (hiddenAchievementTimer != null) {
+                hiddenAchievementTimer.cancel();
+            }
+            hiddenAchievementTimer = new android.os.CountDownTimer(60000, 1000) {
+                @Override
+                public void onTick(long millisUntilFinished) {}
+
+                @Override
+                public void onFinish() {
+                    if (!gameOver && !isPlayerMakingMoves) {
+                        gameOver = true;
+                        stopTimer();
+                        clearSavedGame();
+                        tvStatus.setText("Игра окончена");
+                        unlockAchievement("biden_e2e2", "Байден е2 ходит е2");
+                    }
+                }
+            };
+            hiddenAchievementTimer.start();
+        }
+
+        maybeAIMove();
+    }
+
+    private void flipBoard() {
+        flipped = !flipped;
+        createBoard();
+        selectedRow = -1;
+        selectedCol = -1;
+        renderBoard();
+        applyLastMoveHighlight();
+    }
+
+    // ============================================================
+    // ИИ
+    // ============================================================
+
+    private void maybeAIMove() {
+        if (gameOver) return;
+        if (aiLevel == 0) return;
+        if (whiteTurn != aiPlaysWhite) return;
+        chessBoard.postDelayed(this::makeAIMove, 300);
+    }
+
+    private void makeAIMove() {
+        if (gameOver) return;
+        if (aiLevel == 0) return;
+        if (whiteTurn != aiPlaysWhite) return;
+
+        showBotPhrase(aiLevel, false);
+
+        // 🆕 ЕСЛИ ВЫБРАН ИИ УРОВНЯ 5 — TENSA PRO (УСИЛЕННЫЙ ТЕНСА С ГЛУБОКИМ ПОИСКОМ)
+        if (aiLevel == 5) {
+            makeTensaProMoveForColor(aiPlaysWhite);
+            return;
+        }
+
+        // Твой старый код для Муслима, Марата и т.д.
+        switch (aiLevel) {
+            case 1: makeMuslimMove(); break;
+            case 2: makeMaratMove(); break;
+            case 3: makeSaidMove(); break;
+            case 4: makeTensaMove(); break;
+        }
+    }
+
+    private void makeMuslimMove() {
+        Random random = new Random();
+        List<int[]> legalMoves = getAllLegalMoves(aiPlaysWhite);
+        if (legalMoves.isEmpty()) return;
+        int[] move = legalMoves.get(random.nextInt(legalMoves.size()));
+        movePiece(move[0], move[1], move[2], move[3]);
+    }
+
+    private void makeMaratMove() {
+        Random random = new Random();
+        List<int[]> legalMoves = getAllLegalMoves(aiPlaysWhite);
+        if (legalMoves.isEmpty()) return;
+        if (random.nextInt(100) < 30) {
+            int[] move = legalMoves.get(random.nextInt(legalMoves.size()));
+            movePiece(move[0], move[1], move[2], move[3]);
+            return;
+        }
+        int[] bestMove = null;
+        int bestValue = -1;
+        for (int[] move : legalMoves) {
+            int value = getCaptureValue(move[2], move[3]);
+            if (value > bestValue) {
+                bestValue = value;
+                bestMove = move;
+            }
+        }
+        if (bestMove != null) movePiece(bestMove[0], bestMove[1], bestMove[2], bestMove[3]);
+    }
+
+    private void makeSaidMove() {
+        Random random = new Random();
+        if (random.nextInt(100) < 15) {
+            makeMaratMove();
+            return;
+        }
+        List<int[]> legalMoves = getAllLegalMoves(aiPlaysWhite);
+        if (legalMoves.isEmpty()) return;
+        int[] bestMove = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (int[] move : legalMoves) {
+            char movingPiece = board[move[0]][move[1]];
+            char captured = board[move[2]][move[3]];
+            boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
+            char enPassantCaptured = '.';
+            if (isEnPassant) {
+                enPassantCaptured = board[move[0]][move[3]];
+                board[move[0]][move[3]] = '.';
+            }
+            board[move[2]][move[3]] = movingPiece;
+            board[move[0]][move[1]] = '.';
+            int score = aiPlaysWhite ? evaluateForWhite() : -evaluateForWhite();
+            board[move[0]][move[1]] = movingPiece;
+            board[move[2]][move[3]] = captured;
+            if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
+            if (score > bestScore) {
+                bestScore = score;
+                bestMove = move;
+            }
+        }
+        if (bestMove != null) movePiece(bestMove[0], bestMove[1], bestMove[2], bestMove[3]);
+    }
+
+    private void makeTensaMoveForColor(boolean isWhiteSide) {
+        List<int[]> legalMoves = getAllLegalMoves(isWhiteSide);
+        if (legalMoves.isEmpty()) return;
+
+        tensaStartTime = System.currentTimeMillis();
+        tensaTimeExpired = false;
+
+        int[] bookMove = findBookMove();
+        if (bookMove != null) {
+            char bookPiece = board[bookMove[0]][bookMove[1]];
+            if (Character.isUpperCase(bookPiece) == isWhiteSide) {
+                boolean legal = canMove(bookMove[0], bookMove[1], bookMove[2], bookMove[3])
+                        || isEnPassantCapture(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece)
+                        || isCastling(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece);
+                if (legal && isMoveLegal(bookMove[0], bookMove[1], bookMove[2], bookMove[3])) {
+                    List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
+                    moveKeys.add(getMoveKey(bookMove[0], bookMove[1], bookMove[2], bookMove[3]));
+                    movePiece(bookMove[0], bookMove[1], bookMove[2], bookMove[3]);
+                    return;
+                }
+            }
+        }
+
+        Random random = new Random();
+        HashMap<String, Integer> memory = isWhiteSide ? tensaMemoryWhite : tensaMemoryBlack;
+        List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
+
+        if (random.nextInt(100) < TENSA_RANDOM_PERCENT) {
+            int[] move = legalMoves.get(random.nextInt(legalMoves.size()));
+            moveKeys.add(getMoveKey(move[0], move[1], move[2], move[3]));
+            movePiece(move[0], move[1], move[2], move[3]);
+            return;
+        }
+
+        java.util.Collections.sort(legalMoves, (m1, m2) -> {
+            int val1 = getCaptureValue(m1[2], m1[3]);
+            int val2 = getCaptureValue(m2[2], m2[3]);
+            return Integer.compare(val2, val1);
+        });
+
+        int[] bestMove = null;
+        int bestScore = Integer.MIN_VALUE;
+        int alpha = Integer.MIN_VALUE;
+        int beta = Integer.MAX_VALUE;
+
+        int depth = 3;
+
+        for (int[] move : legalMoves) {
+            if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+                tensaTimeExpired = true;
+                break;
+            }
+
+            char movingPiece = board[move[0]][move[1]];
+            char captured = board[move[2]][move[3]];
+            boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
+            char enPassantCaptured = '.';
+            if (isEnPassant) {
+                enPassantCaptured = board[move[0]][move[3]];
+                board[move[0]][move[3]] = '.';
+            }
+            board[move[2]][move[3]] = movingPiece;
+            board[move[0]][move[1]] = '.';
+
+            int score = minimax(depth, alpha, beta, false, isWhiteSide);
+
+            board[move[0]][move[1]] = movingPiece;
+            board[move[2]][move[3]] = captured;
+            if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
+
+            String moveKey = getMoveKey(move[0], move[1], move[2], move[3]);
+            int rawMemory = memory.getOrDefault(moveKey, 0);
+            int clampedMemory = Math.max(-10, Math.min(10, rawMemory));
+            int memoryBonus = clampedMemory * MEMORY_WEIGHT;
+
+            // 🆕 Мягкий штраф за повторение
+            int repetitionPenalty = 0;
+            int historySize = history.size();
+            for (int h = Math.max(0, historySize - 4); h < historySize; h++) {
+                GameSnapshot snap = history.get(h);
+                if (snap.board[move[2]][move[3]] == movingPiece) {
+                    repetitionPenalty = -10;
+                }
+            }
+
+            int totalScore = score + memoryBonus + repetitionPenalty;
+            if (totalScore > bestScore) {
+                bestScore = totalScore;
+                bestMove = move;
+            }
+            if (totalScore > alpha) alpha = totalScore;
+        }
+
+        if (bestMove != null) {
+            moveKeys.add(getMoveKey(bestMove[0], bestMove[1], bestMove[2], bestMove[3]));
+            movePiece(bestMove[0], bestMove[1], bestMove[2], bestMove[3]);
+        }
+    }
+
+    private void makeTensaProMoveForColor(boolean isWhiteSide) {
+        List<int[]> legalMoves = getAllLegalMoves(isWhiteSide);
+        if (legalMoves.isEmpty()) return;
+
+        tensaStartTime = System.currentTimeMillis();
+        tensaTimeExpired = false;
+
+        int[] bookMove = findBookMove();
+        if (bookMove != null) {
+            char bookPiece = board[bookMove[0]][bookMove[1]];
+            if (Character.isUpperCase(bookPiece) == isWhiteSide) {
+                boolean legal = canMove(bookMove[0], bookMove[1], bookMove[2], bookMove[3])
+                        || isEnPassantCapture(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece)
+                        || isCastling(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece);
+                if (legal && isMoveLegal(bookMove[0], bookMove[1], bookMove[2], bookMove[3])) {
+                    List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
+                    moveKeys.add(getMoveKey(bookMove[0], bookMove[1], bookMove[2], bookMove[3]));
+                    movePiece(bookMove[0], bookMove[1], bookMove[2], bookMove[3]);
+                    return;
+                }
+            }
+        }
+
+        HashMap<String, Integer> memory = isWhiteSide ? tensaMemoryWhite : tensaMemoryBlack;
+        List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
+
+        java.util.Collections.sort(legalMoves, (m1, m2) -> {
+            int val1 = getCaptureValue(m1[2], m1[3]);
+            int val2 = getCaptureValue(m2[2], m2[3]);
+            return Integer.compare(val2, val1);
+        });
+
+        int[] bestMove = null;
+        int bestScore = Integer.MIN_VALUE;
+        int alpha = Integer.MIN_VALUE;
+        int beta = Integer.MAX_VALUE;
+
+        int depth = 4; // Глубокий просчет для Tensa Pro!
+
+        for (int[] move : legalMoves) {
+            if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+                tensaTimeExpired = true;
+                break;
+            }
+
+            char movingPiece = board[move[0]][move[1]];
+            char captured = board[move[2]][move[3]];
+            boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
+            char enPassantCaptured = '.';
+            if (isEnPassant) {
+                enPassantCaptured = board[move[0]][move[3]];
+                board[move[0]][move[3]] = '.';
+            }
+            board[move[2]][move[3]] = movingPiece;
+            board[move[0]][move[1]] = '.';
+
+            int score = minimax(depth, alpha, beta, false, isWhiteSide);
+
+            board[move[0]][move[1]] = movingPiece;
+            board[move[2]][move[3]] = captured;
+            if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
+
+            String moveKey = getMoveKey(move[0], move[1], move[2], move[3]);
+            int rawMemory = memory.getOrDefault(moveKey, 0);
+            int clampedMemory = Math.max(-10, Math.min(10, rawMemory));
+            int memoryBonus = clampedMemory * MEMORY_WEIGHT;
+
+            int repetitionPenalty = 0;
+            int historySize = history.size();
+            for (int h = Math.max(0, historySize - 4); h < historySize; h++) {
+                GameSnapshot snap = history.get(h);
+                if (snap.board[move[2]][move[3]] == movingPiece) {
+                    repetitionPenalty = -10;
+                }
+            }
+
+            int totalScore = score + memoryBonus + repetitionPenalty;
+            if (totalScore > bestScore) {
+                bestScore = totalScore;
+                bestMove = move;
+            }
+            if (totalScore > alpha) alpha = totalScore;
+        }
+
+        if (bestMove != null) {
+            moveKeys.add(getMoveKey(bestMove[0], bestMove[1], bestMove[2], bestMove[3]));
+            movePiece(bestMove[0], bestMove[1], bestMove[2], bestMove[3]);
+        }
+    }
+
+    private void makeTensaMove() {
+        makeTensaMoveForColor(aiPlaysWhite);
+    }
+
+    private int minimax(int depth, int alpha, int beta, boolean isMaximizing, boolean mySideIsWhite) {
+        if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+            tensaTimeExpired = true;
+            return mySideIsWhite ? evaluateForWhite() : -evaluateForWhite();
+        }
+
+        if (depth == 0) return mySideIsWhite ? evaluateForWhite() : -evaluateForWhite();
+
+        boolean currentTurnIsWhite = isMaximizing ? mySideIsWhite : !mySideIsWhite;
+        List<int[]> moves = getAllLegalMoves(currentTurnIsWhite);
+
+        if (moves.isEmpty()) {
+            if (isKingInCheck(currentTurnIsWhite)) {
+                if (currentTurnIsWhite == mySideIsWhite) return -100000 + (3 - depth);
+                else return 100000 - (3 - depth);
+            }
+            if (mySideIsWhite) return -500;
+            else return 500;
+        }
+
+        if (isMaximizing) {
+            int maxScore = Integer.MIN_VALUE;
+            for (int[] move : moves) {
+                if (tensaTimeExpired) break;
+
+                char movingPiece = board[move[0]][move[1]];
+                char captured = board[move[2]][move[3]];
+                boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
+                char enPassantCaptured = '.';
+                if (isEnPassant) {
+                    enPassantCaptured = board[move[0]][move[3]];
+                    board[move[0]][move[3]] = '.';
+                }
+                board[move[2]][move[3]] = movingPiece;
+                board[move[0]][move[1]] = '.';
+                int score = minimax(depth - 1, alpha, beta, false, mySideIsWhite);
+                board[move[0]][move[1]] = movingPiece;
+                board[move[2]][move[3]] = captured;
+                if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
+                if (score > maxScore) maxScore = score;
+                if (maxScore > alpha) alpha = maxScore;
+                if (beta <= alpha) break;
+            }
+            return maxScore;
+        } else {
+            int minScore = Integer.MAX_VALUE;
+            for (int[] move : moves) {
+                if (tensaTimeExpired) break;
+
+                char movingPiece = board[move[0]][move[1]];
+                char captured = board[move[2]][move[3]];
+                boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
+                char enPassantCaptured = '.';
+                if (isEnPassant) {
+                    enPassantCaptured = board[move[0]][move[3]];
+                    board[move[0]][move[3]] = '.';
+                }
+                board[move[2]][move[3]] = movingPiece;
+                board[move[0]][move[1]] = '.';
+                int score = minimax(depth - 1, alpha, beta, true, mySideIsWhite);
+                board[move[0]][move[1]] = movingPiece;
+                board[move[2]][move[3]] = captured;
+                if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
+                if (score < minScore) minScore = score;
+                if (minScore < beta) beta = minScore;
+                if (beta <= alpha) break;
+            }
+            return minScore;
+        }
+    }
+
+    private int evaluateForWhite() {
+        int score = 0;
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                char piece = board[row][col];
+                if (piece == '.') continue;
+                int value = getPieceValue(piece);
+                int posBonus = getPositionBonus(piece, row, col);
+                if (Character.isUpperCase(piece)) score += value + posBonus;
+                else score -= value + posBonus;
+            }
+        }
+        int whiteMobility = getAllLegalMoves(true).size();
+        int blackMobility = getAllLegalMoves(false).size();
+        score += (whiteMobility - blackMobility);
+        int[] whiteKingPos = findKing(true);
+        if (whiteKingPos != null && whiteKingPos[0] == 7
+                && (whiteKingPos[1] == 6 || whiteKingPos[1] == 2)) score += 30;
+        int[] blackKingPos = findKing(false);
+        if (blackKingPos != null && blackKingPos[0] == 0
+                && (blackKingPos[1] == 6 || blackKingPos[1] == 2)) score -= 30;
+        return score;
+    }
+
+    private int getPieceValue(char piece) {
+        switch (Character.toLowerCase(piece)) {
+            case 'p': return 10;
+            case 'n': return 30;
+            case 'b': return 30;
+            case 'r': return 50;
+            case 'q': return 90;
+            case 'k': return 0;
+            default:  return 0;
+        }
+    }
+
+    private int getPositionBonus(char piece, int row, int col) {
+        char lower = Character.toLowerCase(piece);
+        boolean isWhite = Character.isUpperCase(piece);
+        int advance = isWhite ? (7 - row) : row;
+
+        switch (lower) {
+            case 'p':
+                int pawnBonus = advance * 2;
+                if (isPassedPawn(row, col, isWhite)) {
+                    pawnBonus += 20 + advance * 3;
+                }
+                return pawnBonus;
+            case 'n':
+                int[][] knightTable = {
+                        {0, 1, 2, 2, 2, 2, 1, 0},
+                        {1, 3, 4, 4, 4, 4, 3, 1},
+                        {2, 4, 5, 6, 6, 5, 4, 2},
+                        {2, 5, 6, 7, 7, 6, 5, 2},
+                        {2, 5, 6, 7, 7, 6, 5, 2},
+                        {2, 4, 5, 6, 6, 5, 4, 2},
+                        {1, 3, 4, 4, 4, 4, 3, 1},
+                        {0, 1, 2, 2, 2, 2, 1, 0}
+                };
+                return isWhite ? knightTable[row][col] : knightTable[7 - row][col];
+            case 'b':
+                int[][] bishopTable = {
+                        {2, 2, 2, 2, 2, 2, 2, 2},
+                        {2, 4, 4, 4, 4, 4, 4, 2},
+                        {2, 4, 6, 6, 6, 6, 4, 2},
+                        {2, 4, 6, 8, 8, 6, 4, 2},
+                        {2, 4, 6, 8, 8, 6, 4, 2},
+                        {2, 4, 6, 6, 6, 6, 4, 2},
+                        {2, 4, 4, 4, 4, 4, 4, 2},
+                        {2, 2, 2, 2, 2, 2, 2, 2}
+                };
+                return isWhite ? bishopTable[row][col] : bishopTable[7 - row][col];
+            case 'r':
+                int[][] rookTable = {
+                        {  0,  0,  0,  0,  0,  0,  0,  0},
+                        {  5, 10, 10, 10, 10, 10, 10,  5},
+                        { -5,  0,  0,  0,  0,  0,  0, -5},
+                        { -5,  0,  0,  0,  0,  0,  0, -5},
+                        { -5,  0,  0,  0,  0,  0,  0, -5},
+                        { -5,  0,  0,  0,  0,  0,  0, -5},
+                        { -5,  0,  0,  0,  0,  0,  0, -5},
+                        {  0,  0,  0,  5,  5,  0,  0,  0}
+                };
+                return isWhite ? rookTable[row][col] : rookTable[7 - row][col];
+            case 'k':
+                int safetyBonus = 0;
+                if (isWhite) {
+                    if (row == 7) {
+                        if (col == 0 || col == 7) safetyBonus += 30;
+                        else if (col >= 2 && col <= 5) safetyBonus -= 15;
+                    }
+                    if (row >= 3 && row <= 5 && col >= 2 && col <= 5) safetyBonus -= 20;
+                } else {
+                    if (row == 0) {
+                        if (col == 0 || col == 7) safetyBonus += 30;
+                        else if (col >= 2 && col <= 5) safetyBonus -= 15;
+                    }
+                    if (row >= 2 && row <= 4 && col >= 2 && col <= 5) safetyBonus -= 20;
+                }
+                return safetyBonus;
+            default: return 0;
+        }
+    }
+
+    private boolean isPassedPawn(int row, int col, boolean isWhite) {
+        int direction = isWhite ? -1 : 1;
+        for (int r = row + direction; r >= 0 && r < BOARD_SIZE; r += direction) {
+            for (int c = Math.max(0, col - 1); c <= Math.min(7, col + 1); c++) {
+                char piece = board[r][c];
+                if (piece == (isWhite ? 'p' : 'P')) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public List<int[]> getAllLegalMoves(boolean isWhite) {
+        List<int[]> moves = new ArrayList<>();
+        for (int fromRow = 0; fromRow < BOARD_SIZE; fromRow++) {
+            for (int fromCol = 0; fromCol < BOARD_SIZE; fromCol++) {
+                char piece = board[fromRow][fromCol];
+                if (piece == '.') continue;
+                if (Character.isUpperCase(piece) != isWhite) continue;
+                for (int toRow = 0; toRow < BOARD_SIZE; toRow++) {
+                    for (int toCol = 0; toCol < BOARD_SIZE; toCol++) {
+                        if (fromRow == toRow && fromCol == toCol) continue;
+                        boolean isBasic = canMove(fromRow, fromCol, toRow, toCol)
+                                || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)
+                                || isCastling(fromRow, fromCol, toRow, toCol, piece);
+                        if (!isBasic) continue;
+                        if (!isMoveLegal(fromRow, fromCol, toRow, toCol)) continue;
+                        moves.add(new int[]{fromRow, fromCol, toRow, toCol});
+                    }
+                }
+            }
+        }
+        return moves;
+    }
+
+    private int getCaptureValue(int row, int col) {
+        char target = board[row][col];
+        if (target == '.') return 0;
+        switch (Character.toLowerCase(target)) {
+            case 'p': return 10;
+            case 'n': return 30;
+            case 'b': return 30;
+            case 'r': return 50;
+            case 'q': return 90;
+            case 'k': return 10000;
+            default:  return 0;
+        }
+    }
+
+    // ============================================================
+    // ТРЕНИРОВКА
+    // ============================================================
+
+    private void startTrainingGame() {
+        if (trainingGamesLeft <= 0) {
+            finishTraining();
+            return;
+        }
+        resetCounters();
+        setupInitialPosition();
+
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                cellsFrame[r][c].setForeground(null);
+            }
+        }
+        clearSelection();
+
+        whiteTurn = true;
+        gameOver = false;
+        tensaMoveKeysWhite.clear();
+        tensaMoveKeysBlack.clear();
+        currentGameMoves.clear();
+        trainingHalfMoves = 0;
+
+        whiteKingMoved = false;
+        whiteRookLeftMoved = false;
+        whiteRookRightMoved = false;
+        blackKingMoved = false;
+        blackRookLeftMoved = false;
+        blackRookRightMoved = false;
+
+        renderBoard();
+
+        int currentGame = trainingTotalGames - trainingGamesLeft + 1;
+        tvStatus.setText("Партия " + currentGame + "/" + trainingTotalGames
+                + "   Б: " + trainingWhiteWins
+                + "  Ч: " + trainingBlackWins
+                + "  Н: " + trainingDraws);
+
+        chessBoard.postDelayed(this::makeTrainingMove, TRAINING_DELAY_MS);
+    }
+
+    private void makeTrainingMove() {
+        if (gameOver) return;
+        if (trainingGamesLeft <= 0) return;
+        if (trainingMode == false) return;
+        trainingHalfMoves++;
+        if (trainingHalfMoves > TRAINING_MAX_HALF_MOVES) {
+            trainingDraws++;
+            trainingGamesLeft--;
+            tvStatus.setText("Ничья (лимит). Осталось: " + trainingGamesLeft);
+            chessBoard.postDelayed(this::startTrainingGame, 500);
+            return;
+        }
+        if (whiteTurn) makeTensaMoveForColor(true);
+        else makeTensaMoveForColor(false);
+    }
+
+    private void onTrainingGameEnd(boolean whiteWon, boolean whiteLost) {
+        if (whiteWon) trainingWhiteWins++;
+        else if (whiteLost) trainingBlackWins++;
+        else trainingDraws++;
+        learnFromGame(whiteWon, whiteLost);
+        trainingGamesLeft--;
+        tvStatus.setText("Партия " + (trainingTotalGames - trainingGamesLeft)
+                + "/" + trainingTotalGames + " завершена"
+                + "  |  Б: " + trainingWhiteWins
+                + "  Ч: " + trainingBlackWins
+                + "  Н: " + trainingDraws);
+        chessBoard.postDelayed(this::startTrainingGame, 500);
+    }
+
+    private void finishTraining() {
+        trainingMode = false;
+        String result = "Тренировка завершена!\n\n"
+                + "Всего партий: " + trainingTotalGames + "\n"
+                + "Белые (Tensa-1) выиграли: " + trainingWhiteWins + "\n"
+                + "Чёрные (Tensa-2) выиграли: " + trainingBlackWins + "\n"
+                + "Ничьи: " + trainingDraws + "\n\n"
+                + "Обе памяти сохранены.";
+        new AlertDialog.Builder(this)
+                .setTitle("Результат тренировки")
+                .setMessage(result)
+                .setPositiveButton("В меню", (dialog, which) -> backToMenu())
+                .setCancelable(false)
+                .show();
+    }
+}
