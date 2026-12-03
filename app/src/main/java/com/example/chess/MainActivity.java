@@ -34,7 +34,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-
 public class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "TENSA_DEBUG";
@@ -123,7 +122,8 @@ public class MainActivity extends AppCompatActivity {
     private final int TRAINING_MAX_HALF_MOVES = 200;
     private final int TRAINING_DELAY_MS = 100;
 
-    private final int TENSA_RANDOM_PERCENT = 0;
+    // 🆕 Правка 1: Включили случайность (10%), чтобы Тенса пробовала новое
+    private final int TENSA_RANDOM_PERCENT = 2;
     private final int MEMORY_WEIGHT = 5;
 
     private final long TENSA_TIME_LIMIT_MS = 2500;
@@ -149,14 +149,11 @@ public class MainActivity extends AppCompatActivity {
     private android.os.CountDownTimer hiddenAchievementTimer;
 
     private Handler phraseHandler = new Handler(Looper.getMainLooper());
-    private SoundManager soundManager;
-    private boolean isOnlineMode = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        soundManager = new SoundManager(this);
 
         rootLayout = findViewById(R.id.rootLayout);
         chessBoard = findViewById(R.id.chessBoard);
@@ -246,25 +243,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private String copyAssetFileIfNeeded(String filename) {
-        java.io.File file = new java.io.File(getFilesDir(), filename);
-        if (!file.exists() || file.length() == 0) {
-            try (java.io.InputStream in = getAssets().open(filename);
-                 java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, read);
-                }
-                out.flush();
-            } catch (Exception e) {
-                android.util.Log.e("MainActivity", "Failed to copy asset " + filename, e);
-                return null;
-            }
-        }
-        return file.getAbsolutePath();
-    }
-
     @Override
     protected void onPause() {
         super.onPause();
@@ -286,9 +264,6 @@ public class MainActivity extends AppCompatActivity {
             hiddenAchievementTimer = null;
         }
         phraseHandler.removeCallbacksAndMessages(null);
-        if (soundManager != null) {
-            soundManager.release();
-        }
     }
 
     private void readSettingsFromMenu() {
@@ -314,17 +289,6 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        if ("online".equals(mode)) {
-            isOnlineMode = true;
-            aiLevel = 0;
-            boolean playerIsWhite = "white".equals(playerColor);
-            flipped = !playerIsWhite;
-            aiPlaysWhite = false;
-            tvStatus.setText("Онлайн игра (" + (playerIsWhite ? "Белые" : "Чёрные") + ")");
-            setupOnlineListeners();
-            return;
-        }
-
         if ("bot".equals(mode)) {
             aiLevel = aiLevelFromMenu;
         } else {
@@ -344,37 +308,6 @@ public class MainActivity extends AppCompatActivity {
             blackTimeMs = timeBaseSeconds * 1000L;
             timeIncrementMs = timeIncrementSeconds * 1000;
         }
-    }
-
-    private void setupOnlineListeners() {
-        if (!isOnlineMode) return;
-
-        OnlineManager.getInstance().setGameListener(new OnlineManager.OnlineGameListener() {
-            @Override
-            public void onGameStart(String roomId, String playerColor) {}
-
-            @Override
-            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol) {
-                runOnUiThread(() -> movePiece(fromRow, fromCol, toRow, toCol));
-            }
-
-            @Override
-            public void onOpponentDisconnected() {
-                runOnUiThread(() -> {
-                    tvStatus.setText("Соперник отключился");
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Игра окончена")
-                            .setMessage("Ваш соперник отключился от игры.")
-                            .setPositiveButton("В меню", (d, w) -> backToMenu())
-                            .show();
-                });
-            }
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this, message, android.widget.Toast.LENGTH_SHORT).show());
-            }
-        });
     }
 
     private void backToMenu() {
@@ -523,7 +456,7 @@ public class MainActivity extends AppCompatActivity {
         } else if (aiLevel == 3) {
             String[] phrases = {"Я вижу твои планы.", "Центр надо контролировать.", "Развивай фигуры, не зевай.", "Неплохо, но у меня есть план.", "Ты уверен в этом ходе?"};
             phrase = phrases[random.nextInt(phrases.length)];
-        } else if (aiLevel == 4 || aiLevel == 5) {
+        } else if (aiLevel == 4) {
             String[] phrases = {"Я рассчитал это на 3 хода вперёд.", "Твоя позиция слабеет.", "Сопротивление бесполезно.", "Я обучался на сотнях партий.", "Интересный ход. Но не лучший.", "Я вижу мат через 5 ходов."};
             phrase = phrases[random.nextInt(phrases.length)];
         }
@@ -845,7 +778,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void loadOpeningBook() {
         try {
-            InputStream is = getAssets().open("openings.txt");
+            InputStream is;
+            try {
+                is = getAssets().open("openings");
+            } catch (Exception e) {
+                is = getAssets().open("openings.txt");
+            }
             BufferedReader reader = new BufferedReader(new InputStreamReader(is));
             String line;
             while ((line = reader.readLine()) != null) {
@@ -910,7 +848,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void parseMemoryInto(String data, HashMap<String, Integer> target) {
-        if (data == null || data.isEmpty()) return;
+        if (data.isEmpty()) return;
         String[] entries = data.split(";");
         for (String entry : entries) {
             if (entry.isEmpty()) continue;
@@ -920,8 +858,7 @@ public class MainActivity extends AppCompatActivity {
             try {
                 int score = Integer.parseInt(entry.substring(idx + 1));
                 int current = target.getOrDefault(key, 0);
-                int updated = Math.max(-10, Math.min(10, current + score));
-                target.put(key, updated);
+                target.put(key, current + score);
             } catch (NumberFormatException ignored) {}
         }
     }
@@ -993,36 +930,38 @@ public class MainActivity extends AppCompatActivity {
     private void learnFromGame(boolean whiteWon, boolean whiteLost) {
         if (!tensaMoveKeysWhite.isEmpty()) {
             if (whiteWon) {
-                int n = tensaMoveKeysWhite.size();
-                for (int i = Math.max(0, n - 5); i < n; i++) {
-                    String key = tensaMoveKeysWhite.get(i);
-                    int current = tensaMemoryWhite.getOrDefault(key, 0);
-                    tensaMemoryWhite.put(key, Math.min(10, current + 1));
+                for (String key : tensaMoveKeysWhite) {
+                    tensaMemoryWhite.put(key, tensaMemoryWhite.getOrDefault(key, 0) + 1);
                 }
             } else if (whiteLost) {
                 int n = tensaMoveKeysWhite.size();
-                for (int i = Math.max(0, n - 2); i < n; i++) {
+                for (int i = 0; i < n; i++) {
                     String key = tensaMoveKeysWhite.get(i);
                     int current = tensaMemoryWhite.getOrDefault(key, 0);
-                    tensaMemoryWhite.put(key, Math.max(-10, current - 5));
+                    // 🆕 Правка 3: Смягчили штрафы, чтобы она не боялась играть
+                    int penalty = (i >= n - 3) ? -2 : -1;
+                    tensaMemoryWhite.put(key, current + penalty);
+                    int newScore = current + penalty;
+                    if (newScore < -20) newScore = -20; // Не даем памяти уйти в минус бесконечно
+                    tensaMemoryWhite.put(key, newScore);
                 }
             }
         }
 
         if (!tensaMoveKeysBlack.isEmpty()) {
-            if (whiteLost) {
-                int n = tensaMoveKeysBlack.size();
-                for (int i = Math.max(0, n - 5); i < n; i++) {
-                    String key = tensaMoveKeysBlack.get(i);
-                    int current = tensaMemoryBlack.getOrDefault(key, 0);
-                    tensaMemoryBlack.put(key, Math.min(10, current + 1));
+            if (!whiteWon && !whiteLost) {
+            } else if (!whiteWon) {
+                for (String key : tensaMoveKeysBlack) {
+                    tensaMemoryBlack.put(key, tensaMemoryBlack.getOrDefault(key, 0) + 1);
                 }
-            } else if (whiteWon) {
+            } else {
                 int n = tensaMoveKeysBlack.size();
-                for (int i = Math.max(0, n - 2); i < n; i++) {
+                for (int i = 0; i < n; i++) {
                     String key = tensaMoveKeysBlack.get(i);
                     int current = tensaMemoryBlack.getOrDefault(key, 0);
-                    tensaMemoryBlack.put(key, Math.max(-10, current - 5));
+                    // 🆕 Правка 3: Смягчили штрафы
+                    int penalty = (i >= n - 3) ? -1 : 0;
+                    tensaMemoryBlack.put(key, current + penalty);
                 }
             }
         }
@@ -1226,10 +1165,6 @@ public class MainActivity extends AppCompatActivity {
 
         char movingPiece = board[fromRow][fromCol];
 
-        if (isOnlineMode && (Character.isUpperCase(movingPiece) == !flipped)) {
-            OnlineManager.getInstance().sendMove(fromRow, fromCol, toRow, toCol);
-        }
-
         boolean isEnPassant = isEnPassantCapture(fromRow, fromCol, toRow, toCol, movingPiece);
 
         char capturedPiece = '.';
@@ -1281,8 +1216,6 @@ public class MainActivity extends AppCompatActivity {
         boolean isWhitePawn = (movingPiece == 'P' && toRow == 0);
         boolean isBlackPawn = (movingPiece == 'p' && toRow == 7);
 
-        final char finalCapturedPiece = capturedPiece;
-
         if (isWhitePawn || isBlackPawn) {
             boolean botMove;
             if (trainingMode) {
@@ -1306,23 +1239,6 @@ public class MainActivity extends AppCompatActivity {
                 if (timerEnabled && !gameOver && moveNumber >= 1) startTimer();
                 if (!trainingMode) saveGameState();
                 cellsFrame[toRow][toCol].postDelayed(() -> {
-                    // --- БЛОК ЗВУКОВ ---
-                    if (soundManager != null) {
-                        if (isKingInCheck(!whiteTurn)) {
-                            if (!hasAnyLegalMove(!whiteTurn)) {
-                                soundManager.playMate();
-                            } else {
-                                soundManager.playCheck();
-                            }
-                        } else if (isEnPassant || finalCapturedPiece != '.') {
-                            soundManager.playCapture();
-                        } else if (Math.abs(toCol - fromCol) == 2 && Character.toLowerCase(movingPiece) == 'k') {
-                            soundManager.playCastle();
-                        } else {
-                            soundManager.playMove();
-                        }
-                    }
-                    // -------------------
                     checkGameEnd();
                     if (trainingMode) {
                         makeTrainingMove();
@@ -1691,7 +1607,7 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
-    public boolean isKingInCheck(boolean isWhite) {
+    private boolean isKingInCheck(boolean isWhite) {
         int[] kingPos = findKing(isWhite);
         if (kingPos == null) return false;
         return isSquareAttacked(kingPos[0], kingPos[1], !isWhite);
@@ -1701,11 +1617,44 @@ public class MainActivity extends AppCompatActivity {
         char piece = board[fromRow][fromCol];
         boolean isWhite = Character.isUpperCase(piece);
         char captured = board[toRow][toCol];
+
+        // Запоминаем, была ли это рокировка
+        boolean isCastle = isCastling(fromRow, fromCol, toRow, toCol, piece);
+
+        // Делаем ход
         board[toRow][toCol] = piece;
         board[fromRow][fromCol] = '.';
+
+        // Если это рокировка, двигаем ладью
+        if (isCastle) {
+            int row = fromRow;
+            if (toCol > fromCol) { // Короткая рокировка
+                board[row][5] = board[row][7];
+                board[row][7] = '.';
+            } else { // Длинная рокировка
+                board[row][3] = board[row][0];
+                board[row][0] = '.';
+            }
+        }
+
         boolean kingInCheck = isKingInCheck(isWhite);
+
+        // Откатываем ход
         board[fromRow][fromCol] = piece;
         board[toRow][toCol] = captured;
+
+        // Откатываем ладью
+        if (isCastle) {
+            int row = fromRow;
+            if (toCol > fromCol) {
+                board[row][7] = board[row][5];
+                board[row][5] = '.';
+            } else {
+                board[row][0] = board[row][3];
+                board[row][3] = '.';
+            }
+        }
+
         return !kingInCheck;
     }
 
@@ -1719,7 +1668,8 @@ public class MainActivity extends AppCompatActivity {
                     for (int toCol = 0; toCol < BOARD_SIZE; toCol++) {
                         if (fromRow == toRow && fromCol == toCol) continue;
                         boolean isBasic = canMove(fromRow, fromCol, toRow, toCol)
-                                || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece);
+                                || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)
+                                || isCastling(fromRow, fromCol, toRow, toCol, piece);
                         if (!isBasic) continue;
                         if (isMoveLegal(fromRow, fromCol, toRow, toCol)) return true;
                     }
@@ -2025,7 +1975,6 @@ public class MainActivity extends AppCompatActivity {
         builder.setCancelable(false);
         builder.setItems(names, (dialog, which) -> {
             board[row][col] = pieces[which];
-            if (soundManager != null) soundManager.playPromotion();
 
             if (!trainingMode && !notationList.isEmpty()) {
                 String last = notationList.get(notationList.size() - 1);
@@ -2217,13 +2166,6 @@ public class MainActivity extends AppCompatActivity {
 
         showBotPhrase(aiLevel, false);
 
-        // 🆕 ЕСЛИ ВЫБРАН ИИ УРОВНЯ 5 — TENSA PRO (УСИЛЕННЫЙ ТЕНСА С ГЛУБОКИМ ПОИСКОМ)
-        if (aiLevel == 5) {
-            makeTensaProMoveForColor(aiPlaysWhite);
-            return;
-        }
-
-        // Твой старый код для Муслима, Марата и т.д.
         switch (aiLevel) {
             case 1: makeMuslimMove(); break;
             case 2: makeMaratMove(); break;
@@ -2339,7 +2281,7 @@ public class MainActivity extends AppCompatActivity {
         int alpha = Integer.MIN_VALUE;
         int beta = Integer.MAX_VALUE;
 
-        int depth = 3;
+        int depth = 4;
 
         for (int[] move : legalMoves) {
             if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
@@ -2365,111 +2307,11 @@ public class MainActivity extends AppCompatActivity {
             if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
 
             String moveKey = getMoveKey(move[0], move[1], move[2], move[3]);
-            int rawMemory = memory.getOrDefault(moveKey, 0);
-            int clampedMemory = Math.max(-10, Math.min(10, rawMemory));
-            int memoryBonus = clampedMemory * MEMORY_WEIGHT;
+            int memoryBonus = memory.getOrDefault(moveKey, 0) * MEMORY_WEIGHT;
 
-            // 🆕 Мягкий штраф за повторение
-            int repetitionPenalty = 0;
-            int historySize = history.size();
-            for (int h = Math.max(0, historySize - 4); h < historySize; h++) {
-                GameSnapshot snap = history.get(h);
-                if (snap.board[move[2]][move[3]] == movingPiece) {
-                    repetitionPenalty = -10;
-                }
-            }
+            // 🆕 Правка 2: Убрали багованный штраф за повторение
 
-            int totalScore = score + memoryBonus + repetitionPenalty;
-            if (totalScore > bestScore) {
-                bestScore = totalScore;
-                bestMove = move;
-            }
-            if (totalScore > alpha) alpha = totalScore;
-        }
-
-        if (bestMove != null) {
-            moveKeys.add(getMoveKey(bestMove[0], bestMove[1], bestMove[2], bestMove[3]));
-            movePiece(bestMove[0], bestMove[1], bestMove[2], bestMove[3]);
-        }
-    }
-
-    private void makeTensaProMoveForColor(boolean isWhiteSide) {
-        List<int[]> legalMoves = getAllLegalMoves(isWhiteSide);
-        if (legalMoves.isEmpty()) return;
-
-        tensaStartTime = System.currentTimeMillis();
-        tensaTimeExpired = false;
-
-        int[] bookMove = findBookMove();
-        if (bookMove != null) {
-            char bookPiece = board[bookMove[0]][bookMove[1]];
-            if (Character.isUpperCase(bookPiece) == isWhiteSide) {
-                boolean legal = canMove(bookMove[0], bookMove[1], bookMove[2], bookMove[3])
-                        || isEnPassantCapture(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece)
-                        || isCastling(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece);
-                if (legal && isMoveLegal(bookMove[0], bookMove[1], bookMove[2], bookMove[3])) {
-                    List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
-                    moveKeys.add(getMoveKey(bookMove[0], bookMove[1], bookMove[2], bookMove[3]));
-                    movePiece(bookMove[0], bookMove[1], bookMove[2], bookMove[3]);
-                    return;
-                }
-            }
-        }
-
-        HashMap<String, Integer> memory = isWhiteSide ? tensaMemoryWhite : tensaMemoryBlack;
-        List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
-
-        java.util.Collections.sort(legalMoves, (m1, m2) -> {
-            int val1 = getCaptureValue(m1[2], m1[3]);
-            int val2 = getCaptureValue(m2[2], m2[3]);
-            return Integer.compare(val2, val1);
-        });
-
-        int[] bestMove = null;
-        int bestScore = Integer.MIN_VALUE;
-        int alpha = Integer.MIN_VALUE;
-        int beta = Integer.MAX_VALUE;
-
-        int depth = 4; // Глубокий просчет для Tensa Pro!
-
-        for (int[] move : legalMoves) {
-            if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
-                tensaTimeExpired = true;
-                break;
-            }
-
-            char movingPiece = board[move[0]][move[1]];
-            char captured = board[move[2]][move[3]];
-            boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
-            char enPassantCaptured = '.';
-            if (isEnPassant) {
-                enPassantCaptured = board[move[0]][move[3]];
-                board[move[0]][move[3]] = '.';
-            }
-            board[move[2]][move[3]] = movingPiece;
-            board[move[0]][move[1]] = '.';
-
-            int score = minimax(depth, alpha, beta, false, isWhiteSide);
-
-            board[move[0]][move[1]] = movingPiece;
-            board[move[2]][move[3]] = captured;
-            if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
-
-            String moveKey = getMoveKey(move[0], move[1], move[2], move[3]);
-            int rawMemory = memory.getOrDefault(moveKey, 0);
-            int clampedMemory = Math.max(-10, Math.min(10, rawMemory));
-            int memoryBonus = clampedMemory * MEMORY_WEIGHT;
-
-            int repetitionPenalty = 0;
-            int historySize = history.size();
-            for (int h = Math.max(0, historySize - 4); h < historySize; h++) {
-                GameSnapshot snap = history.get(h);
-                if (snap.board[move[2]][move[3]] == movingPiece) {
-                    repetitionPenalty = -10;
-                }
-            }
-
-            int totalScore = score + memoryBonus + repetitionPenalty;
+            int totalScore = score + memoryBonus;
             if (totalScore > bestScore) {
                 bestScore = totalScore;
                 bestMove = move;
@@ -2570,15 +2412,15 @@ public class MainActivity extends AppCompatActivity {
                 else score -= value + posBonus;
             }
         }
-        int whiteMobility = getAllLegalMoves(true).size();
-        int blackMobility = getAllLegalMoves(false).size();
-        score += (whiteMobility - blackMobility);
+        //int whiteMobility = getAllLegalMoves(true).size();
+        //int blackMobility = getAllLegalMoves(false).size();
+        //score += (whiteMobility - blackMobility);
         int[] whiteKingPos = findKing(true);
         if (whiteKingPos != null && whiteKingPos[0] == 7
-                && (whiteKingPos[1] == 6 || whiteKingPos[1] == 2)) score += 30;
+                && (whiteKingPos[1] == 6 || whiteKingPos[1] == 2)) score += 50;
         int[] blackKingPos = findKing(false);
         if (blackKingPos != null && blackKingPos[0] == 0
-                && (blackKingPos[1] == 6 || blackKingPos[1] == 2)) score -= 30;
+                && (blackKingPos[1] == 6 || blackKingPos[1] == 2)) score -= 50;
         return score;
     }
 
@@ -2675,7 +2517,7 @@ public class MainActivity extends AppCompatActivity {
         return true;
     }
 
-    public List<int[]> getAllLegalMoves(boolean isWhite) {
+    private List<int[]> getAllLegalMoves(boolean isWhite) {
         List<int[]> moves = new ArrayList<>();
         for (int fromRow = 0; fromRow < BOARD_SIZE; fromRow++) {
             for (int fromCol = 0; fromCol < BOARD_SIZE; fromCol++) {
