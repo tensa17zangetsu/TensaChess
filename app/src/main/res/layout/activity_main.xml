@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -11,15 +12,34 @@
         android:orientation="vertical"
         android:gravity="center">
 
-        <!-- Статус + преимущество -->
         <TextView
-            android:id="@+id/tvStatus"
+            android:id="@+id/tvAtomicBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:text="⚛️ Атомный режим"
+            android:textColor="#FF9800"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginTop="4dp"
+            android:visibility="gone" />
+
+        <!-- Стильная плашка статуса -->
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/button_bg"
+            android:gravity="center"
+            android:padding="10dp"
             android:text="Ход белых"
             android:textColor="#FFFFFF"
-            android:textSize="22sp"
-            android:layout_marginBottom="4dp" />
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
         <TextView
             android:id="@+id/tvBotPhrase"
             android:layout_width="wrap_content"
@@ -68,8 +88,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
             android:layout_marginBottom="4dp">
 
             <TextView
@@ -114,11 +134,12 @@
         <ScrollView
             android:id="@+id/scrollNotation"
             android:layout_width="match_parent"
-            android:layout_height="120dp"
+            android:layout_height="100dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
             android:layout_marginTop="4dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:background="#1A1A1A"
+            android:background="@drawable/notation_bg"
+            android:padding="8dp"
             android:scrollbars="vertical">
 
             <TextView
@@ -128,7 +149,7 @@
                 android:text=""
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
-                android:lineSpacingExtra="2dp" />
+                android:lineSpacingExtra="4dp" />
 
         </ScrollView>
 
@@ -143,6 +164,11 @@
                 android:id="@+id/btnUndo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="Отменить" />
 
             <Button
@@ -150,6 +176,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="←" />
 
             <Button
@@ -157,6 +188,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="→" />
 
         </LinearLayout>
@@ -172,6 +208,11 @@
                 android:id="@+id/btnNewGame"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="Новая игра" />
 
             <Button
@@ -179,6 +220,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="Перевернуть" />
 
             <Button
@@ -186,8 +232,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="В меню" />
         </LinearLayout>
+
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -198,6 +250,11 @@
                 android:id="@+id/btnExportPgn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="@null"
+                android:textColor="#FFFFFF"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="Экспорт PGN" />
 
         </LinearLayout>

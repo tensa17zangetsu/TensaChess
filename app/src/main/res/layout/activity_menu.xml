@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#2C2C2C"
@@ -43,6 +44,13 @@
                 android:text="Играть вдвоём"
                 android:textColor="#FFFFFF"
                 android:checked="true" />
+
+            <RadioButton
+                android:id="@+id/rbAtomic"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Атомные шахматы ⚛️ (2 игрока)"
+                android:textColor="#FFFFFF" />
 
             <RadioButton
                 android:id="@+id/rbVsBot"
@@ -122,37 +130,46 @@
 
         <Button
             android:id="@+id/btnStartGame"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@drawable/button_bg"
+            app:backgroundTint="@null"
+            android:textColor="#FFFFFF"
             android:text="Начать локально"
             android:textSize="18sp"
             android:layout_marginBottom="12dp" />
 
         <Button
             android:id="@+id/btnOnlineGame"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@drawable/button_bg"
+            app:backgroundTint="#2E7D32"
+            android:textColor="#FFFFFF"
             android:text="Играть Онлайн 🌐"
             android:textSize="18sp"
-            android:backgroundTint="#2E7D32"
-            android:textColor="#FFFFFF"
             android:layout_marginBottom="12dp" />
 
         <Button
             android:id="@+id/btnTrainTensa"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@drawable/button_bg"
+            app:backgroundTint="@null"
+            android:textColor="#FFFFFF"
             android:text="Тренировка Tensa"
             android:textSize="18sp"
             android:layout_marginBottom="12dp" />
 
         <Button
             android:id="@+id/btnServerSettings"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@drawable/button_bg"
+            app:backgroundTint="#555555"
+            android:textColor="#FFFFFF"
             android:text="IP Сервера"
-            android:textSize="14sp"
-            android:backgroundTint="#555555" />
+            android:textSize="14sp" />
 
         <TextView
             android:layout_width="wrap_content"

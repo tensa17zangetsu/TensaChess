@@ -23,6 +23,7 @@ public class MenuActivity extends AppCompatActivity {
     public static final String EXTRA_TRAINING_GAMES = "trainingGames";
     public static final String EXTRA_TIME_BASE = "timeBase";
     public static final String EXTRA_TIME_INCREMENT = "timeIncrement";
+    public static final String EXTRA_ATOMIC_MODE = "atomicMode";
 
     private RadioGroup rgMode;
     private RadioGroup rgColor;
@@ -97,8 +98,14 @@ public class MenuActivity extends AppCompatActivity {
 
     private void startGame() {
         String mode;
-        if (rgMode.getCheckedRadioButtonId() == R.id.rbVsBot) {
+        boolean atomicMode = false;
+        int checkedModeId = rgMode.getCheckedRadioButtonId();
+
+        if (checkedModeId == R.id.rbVsBot) {
             mode = "bot";
+        } else if (checkedModeId == R.id.rbAtomic) {
+            mode = "two";
+            atomicMode = true;
         } else {
             mode = "two";
         }
@@ -114,7 +121,7 @@ public class MenuActivity extends AppCompatActivity {
         }
 
         int aiLevel = 0;
-        if (mode.equals("bot")) {
+        if ("bot".equals(mode) && !atomicMode) {
             aiLevel = spinnerBotLevel.getSelectedItemPosition() + 1;
         }
 
@@ -147,6 +154,7 @@ public class MenuActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_TRAINING_GAMES, 0);
         intent.putExtra(EXTRA_TIME_BASE, timeBaseSeconds);
         intent.putExtra(EXTRA_TIME_INCREMENT, timeIncrementSeconds);
+        intent.putExtra(EXTRA_ATOMIC_MODE, atomicMode);
         startActivity(intent);
     }
 

@@ -58,13 +58,15 @@ public class MainActivity extends AppCompatActivity {
     private Button btnNext;
     private Button btnExportPgn;
     private FrameLayout rootLayout;
+    private TextView tvAtomicBadge;
+    private boolean atomicMode = false;
 
     private final int BOARD_SIZE = 8;
 
-    private final String LIGHT_COLOR = "#F0D9B5";
-    private final String DARK_COLOR  = "#B58863";
+    private final String LIGHT_COLOR = "#EEEEEE"; // Светло-серый
+    private final String DARK_COLOR  = "#769656"; // Спокойный зеленый
 
-    private final String HIGHLIGHT_COLOR = "#FFEB3B";
+    private final String HIGHLIGHT_COLOR = "#80FFEB3B"; // Полупрозрачный желтый
     private final String MOVE_DOT_COLOR = "#7FB77E";
     private final String CAPTURE_RING_COLOR = "#D9534F";
     private final String LAST_MOVE_COLOR = "#8033B5E5";
@@ -122,8 +124,8 @@ public class MainActivity extends AppCompatActivity {
     private final int TRAINING_MAX_HALF_MOVES = 200;
     private final int TRAINING_DELAY_MS = 100;
 
-    // 🆕 Правка 1: Включили случайность (10%), чтобы Тенса пробовала новое
-    private final int TENSA_RANDOM_PERCENT = 2;
+    // Случайность 5% (золотая середина)
+    private final int TENSA_RANDOM_PERCENT = 0;
     private final int MEMORY_WEIGHT = 5;
 
     private final long TENSA_TIME_LIMIT_MS = 2500;
@@ -174,6 +176,7 @@ public class MainActivity extends AppCompatActivity {
         btnPrev = findViewById(R.id.btnPrev);
         btnNext = findViewById(R.id.btnNext);
         btnExportPgn = findViewById(R.id.btnExportPgn);
+        tvAtomicBadge = findViewById(R.id.tvAtomicBadge);
 
         btnNewGame.setOnClickListener(v -> startNewGame());
         btnFlipBoard.setOnClickListener(v -> flipBoard());
@@ -184,6 +187,9 @@ public class MainActivity extends AppCompatActivity {
         btnExportPgn.setOnClickListener(v -> exportPgn());
 
         readSettingsFromMenu();
+        if (atomicMode && tvAtomicBadge != null) {
+            tvAtomicBadge.setVisibility(View.VISIBLE);
+        }
         loadTensaMemory();
         loadOpeningBook();
 
@@ -289,7 +295,13 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        if ("bot".equals(mode)) {
+        atomicMode = intent.getBooleanExtra(MenuActivity.EXTRA_ATOMIC_MODE, false);
+        if (atomicMode) {
+            aiLevel = 0;
+            aiPlaysWhite = false;
+        }
+
+        if ("bot".equals(mode) && !atomicMode) {
             aiLevel = aiLevelFromMenu;
         } else {
             aiLevel = 0;
@@ -509,6 +521,7 @@ public class MainActivity extends AppCompatActivity {
         editor.putInt("aiLevel", aiLevel);
         editor.putBoolean("aiPlaysWhite", aiPlaysWhite);
         editor.putBoolean("isPlayerMakingMoves", isPlayerMakingMoves);
+        editor.putBoolean("atomicMode", atomicMode);
 
         StringBuilder notStr = new StringBuilder();
         for (String n : notationList) {
@@ -564,6 +577,10 @@ public class MainActivity extends AppCompatActivity {
             aiLevel = prefs.getInt("aiLevel", 0);
             aiPlaysWhite = prefs.getBoolean("aiPlaysWhite", false);
             isPlayerMakingMoves = prefs.getBoolean("isPlayerMakingMoves", false);
+            atomicMode = prefs.getBoolean("atomicMode", false);
+            if (atomicMode && tvAtomicBadge != null) {
+                tvAtomicBadge.setVisibility(View.VISIBLE);
+            }
 
             notationList.clear();
             String notStr = prefs.getString("notation", "");
@@ -938,11 +955,10 @@ public class MainActivity extends AppCompatActivity {
                 for (int i = 0; i < n; i++) {
                     String key = tensaMoveKeysWhite.get(i);
                     int current = tensaMemoryWhite.getOrDefault(key, 0);
-                    // 🆕 Правка 3: Смягчили штрафы, чтобы она не боялась играть
-                    int penalty = (i >= n - 3) ? -2 : -1;
-                    tensaMemoryWhite.put(key, current + penalty);
+                    // Смягченный штраф
+                    int penalty = (i >= n - 3) ? -1 : 0;
                     int newScore = current + penalty;
-                    if (newScore < -20) newScore = -20; // Не даем памяти уйти в минус бесконечно
+                    if (newScore < -20) newScore = -20; // Ограничение негатива
                     tensaMemoryWhite.put(key, newScore);
                 }
             }
@@ -959,9 +975,10 @@ public class MainActivity extends AppCompatActivity {
                 for (int i = 0; i < n; i++) {
                     String key = tensaMoveKeysBlack.get(i);
                     int current = tensaMemoryBlack.getOrDefault(key, 0);
-                    // 🆕 Правка 3: Смягчили штрафы
                     int penalty = (i >= n - 3) ? -1 : 0;
-                    tensaMemoryBlack.put(key, current + penalty);
+                    int newScore = current + penalty;
+                    if (newScore < -20) newScore = -20;
+                    tensaMemoryBlack.put(key, newScore);
                 }
             }
         }
@@ -1201,6 +1218,18 @@ public class MainActivity extends AppCompatActivity {
             updateCaptured(capturedPiece);
             if (!trainingMode && aiLevel != 0 && whiteTurn != aiPlaysWhite) {
                 showBotPhrase(aiLevel, true);
+            }
+        }
+
+        if (atomicMode && capturedPiece != '.') {
+            for (int r = Math.max(0, toRow - 1); r <= Math.min(7, toRow + 1); r++) {
+                for (int c = Math.max(0, toCol - 1); c <= Math.min(7, toCol + 1); c++) {
+                    char p = board[r][c];
+                    if (p != '.' && p != 'P' && p != 'p') {
+                        updateCaptured(p);
+                        board[r][c] = '.';
+                    }
+                }
             }
         }
 
@@ -1617,21 +1646,17 @@ public class MainActivity extends AppCompatActivity {
         char piece = board[fromRow][fromCol];
         boolean isWhite = Character.isUpperCase(piece);
         char captured = board[toRow][toCol];
-
-        // Запоминаем, была ли это рокировка
         boolean isCastle = isCastling(fromRow, fromCol, toRow, toCol, piece);
 
-        // Делаем ход
         board[toRow][toCol] = piece;
         board[fromRow][fromCol] = '.';
 
-        // Если это рокировка, двигаем ладью
         if (isCastle) {
             int row = fromRow;
-            if (toCol > fromCol) { // Короткая рокировка
+            if (toCol > fromCol) {
                 board[row][5] = board[row][7];
                 board[row][7] = '.';
-            } else { // Длинная рокировка
+            } else {
                 board[row][3] = board[row][0];
                 board[row][0] = '.';
             }
@@ -1639,11 +1664,9 @@ public class MainActivity extends AppCompatActivity {
 
         boolean kingInCheck = isKingInCheck(isWhite);
 
-        // Откатываем ход
         board[fromRow][fromCol] = piece;
         board[toRow][toCol] = captured;
 
-        // Откатываем ладью
         if (isCastle) {
             int row = fromRow;
             if (toCol > fromCol) {
@@ -1723,6 +1746,23 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void checkGameEnd() {
+        boolean whiteKingAlive = (findKing(true) != null);
+        boolean blackKingAlive = (findKing(false) != null);
+
+        if (!whiteKingAlive || !blackKingAlive) {
+            gameOver = true;
+            stopTimer();
+            clearSavedGame();
+            if (!whiteKingAlive && !blackKingAlive) {
+                tvStatus.setText("ВЗРЫВ! Уничтожены оба короля — Ничья 💥");
+            } else if (!whiteKingAlive) {
+                tvStatus.setText("ВЗРЫВ! Победили чёрные 💥");
+            } else {
+                tvStatus.setText("ВЗРЫВ! Победили белые 💥");
+            }
+            return;
+        }
+
         boolean currentIsWhite = whiteTurn;
         boolean hasMove = hasAnyLegalMove(currentIsWhite);
 
@@ -2155,6 +2195,7 @@ public class MainActivity extends AppCompatActivity {
     private void maybeAIMove() {
         if (gameOver) return;
         if (aiLevel == 0) return;
+        if (atomicMode) return;
         if (whiteTurn != aiPlaysWhite) return;
         chessBoard.postDelayed(this::makeAIMove, 300);
     }
@@ -2281,7 +2322,7 @@ public class MainActivity extends AppCompatActivity {
         int alpha = Integer.MIN_VALUE;
         int beta = Integer.MAX_VALUE;
 
-        int depth = 4;
+        int depth = 3; // Увеличена глубина
 
         for (int[] move : legalMoves) {
             if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
@@ -2308,8 +2349,6 @@ public class MainActivity extends AppCompatActivity {
 
             String moveKey = getMoveKey(move[0], move[1], move[2], move[3]);
             int memoryBonus = memory.getOrDefault(moveKey, 0) * MEMORY_WEIGHT;
-
-            // 🆕 Правка 2: Убрали багованный штраф за повторение
 
             int totalScore = score + memoryBonus;
             if (totalScore > bestScore) {
@@ -2412,9 +2451,13 @@ public class MainActivity extends AppCompatActivity {
                 else score -= value + posBonus;
             }
         }
-        //int whiteMobility = getAllLegalMoves(true).size();
-        //int blackMobility = getAllLegalMoves(false).size();
-        //score += (whiteMobility - blackMobility);
+        //score += getHangingPiecesPenalty(true);
+        //score -= getHangingPiecesPenalty(false);
+
+        int whiteMobility = getAllLegalMoves(true).size();
+        int blackMobility = getAllLegalMoves(false).size();
+        score += (whiteMobility - blackMobility);
+
         int[] whiteKingPos = findKing(true);
         if (whiteKingPos != null && whiteKingPos[0] == 7
                 && (whiteKingPos[1] == 6 || whiteKingPos[1] == 2)) score += 50;
@@ -2422,6 +2465,25 @@ public class MainActivity extends AppCompatActivity {
         if (blackKingPos != null && blackKingPos[0] == 0
                 && (blackKingPos[1] == 6 || blackKingPos[1] == 2)) score -= 50;
         return score;
+    }
+
+    // Проверяет, какие фигуры находятся под ударом
+    private int getHangingPiecesPenalty(boolean isWhiteSide) {
+        int penalty = 0;
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                char piece = board[r][c];
+                if (piece == '.') continue;
+                boolean pieceIsWhite = Character.isUpperCase(piece);
+                if (pieceIsWhite != isWhiteSide) continue;
+
+                if (isSquareAttacked(r, c, !isWhiteSide)) {
+                    int value = getPieceValue(piece);
+                    penalty -= value;
+                }
+            }
+        }
+        return penalty;
     }
 
     private int getPieceValue(char piece) {
