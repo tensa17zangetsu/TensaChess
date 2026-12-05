@@ -23,6 +23,17 @@
             android:layout_marginTop="4dp"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/tvFogBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🌫️ Туман войны"
+            android:textColor="#9C27B0"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginTop="4dp"
+            android:visibility="gone" />
+
         <!-- Стильная плашка статуса -->
         <TextView
             android:id="@+id/tvStatus"

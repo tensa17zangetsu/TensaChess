@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
@@ -24,12 +25,18 @@ public class MenuActivity extends AppCompatActivity {
     public static final String EXTRA_TIME_BASE = "timeBase";
     public static final String EXTRA_TIME_INCREMENT = "timeIncrement";
     public static final String EXTRA_ATOMIC_MODE = "atomicMode";
+    public static final String EXTRA_FOG_MODE = "fogMode";
+    public static final String EXTRA_BLUETOOTH_MODE = "bluetoothMode";
+    public static final String EXTRA_WIFI_MODE = "wifiMode";
 
     private RadioGroup rgMode;
     private RadioGroup rgColor;
+    private CheckBox cbFog;
     private Spinner spinnerBotLevel;
     private Spinner spinnerTimeControl;
     private Button btnStartGame;
+    private Button btnWifiGame;
+    private Button btnBluetoothGame;
     private Button btnOnlineGame;
     private Button btnTrainTensa;
     private Button btnServerSettings;
@@ -41,9 +48,12 @@ public class MenuActivity extends AppCompatActivity {
 
         rgMode = findViewById(R.id.rgMode);
         rgColor = findViewById(R.id.rgColor);
+        cbFog = findViewById(R.id.cbFog);
         spinnerBotLevel = findViewById(R.id.spinnerBotLevel);
         spinnerTimeControl = findViewById(R.id.spinnerTimeControl);
         btnStartGame = findViewById(R.id.btnStartGame);
+        btnWifiGame = findViewById(R.id.btnWifiGame);
+        btnBluetoothGame = findViewById(R.id.btnBluetoothGame);
         btnOnlineGame = findViewById(R.id.btnOnlineGame);
         btnTrainTensa = findViewById(R.id.btnTrainTensa);
         btnServerSettings = findViewById(R.id.btnServerSettings);
@@ -91,21 +101,31 @@ public class MenuActivity extends AppCompatActivity {
         spinnerBotLevel.setAlpha(0.4f);
 
         btnStartGame.setOnClickListener(v -> startGame());
+        btnWifiGame.setOnClickListener(v -> startWifiActivity());
+        btnBluetoothGame.setOnClickListener(v -> startBluetoothActivity());
         btnOnlineGame.setOnClickListener(v -> showOnlineDialog());
         btnTrainTensa.setOnClickListener(v -> showTrainingDialog());
         btnServerSettings.setOnClickListener(v -> showServerSettingsDialog());
     }
 
+    private void startWifiActivity() {
+        Intent intent = new Intent(this, WifiActivity.class);
+        startActivity(intent);
+    }
+
+    private void startBluetoothActivity() {
+        Intent intent = new Intent(this, BluetoothActivity.class);
+        startActivity(intent);
+    }
+
     private void startGame() {
         String mode;
-        boolean atomicMode = false;
+        boolean fogMode = cbFog.isChecked();
         int checkedModeId = rgMode.getCheckedRadioButtonId();
+        boolean atomicMode = (checkedModeId == R.id.rbAtomic);
 
         if (checkedModeId == R.id.rbVsBot) {
             mode = "bot";
-        } else if (checkedModeId == R.id.rbAtomic) {
-            mode = "two";
-            atomicMode = true;
         } else {
             mode = "two";
         }
@@ -155,6 +175,7 @@ public class MenuActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_TIME_BASE, timeBaseSeconds);
         intent.putExtra(EXTRA_TIME_INCREMENT, timeIncrementSeconds);
         intent.putExtra(EXTRA_ATOMIC_MODE, atomicMode);
+        intent.putExtra(EXTRA_FOG_MODE, fogMode);
         startActivity(intent);
     }
 

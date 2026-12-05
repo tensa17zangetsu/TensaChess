@@ -35,7 +35,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:layout_marginBottom="16dp">
+            android:layout_marginBottom="12dp">
 
             <RadioButton
                 android:id="@+id/rbTwoPlayers"
@@ -46,19 +46,28 @@
                 android:checked="true" />
 
             <RadioButton
-                android:id="@+id/rbAtomic"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Атомные шахматы ⚛️ (2 игрока)"
-                android:textColor="#FFFFFF" />
-
-            <RadioButton
                 android:id="@+id/rbVsBot"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Против бота"
                 android:textColor="#FFFFFF" />
+
+            <RadioButton
+                android:id="@+id/rbAtomic"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Атомные шахматы ⚛️ (2 игрока)"
+                android:textColor="#FFFFFF" />
         </RadioGroup>
+
+        <CheckBox
+            android:id="@+id/cbFog"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🌫️ Режим «Туман войны»"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:layout_marginBottom="16dp" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -136,6 +145,28 @@
             app:backgroundTint="@null"
             android:textColor="#FFFFFF"
             android:text="Начать локально"
+            android:textSize="18sp"
+            android:layout_marginBottom="12dp" />
+
+        <Button
+            android:id="@+id/btnWifiGame"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/button_bg"
+            app:backgroundTint="#FF8F00"
+            android:textColor="#FFFFFF"
+            android:text="Игра по Wi-Fi 📶"
+            android:textSize="18sp"
+            android:layout_marginBottom="12dp" />
+
+        <Button
+            android:id="@+id/btnBluetoothGame"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/button_bg"
+            app:backgroundTint="#0288D1"
+            android:textColor="#FFFFFF"
+            android:text="Игра по Bluetooth 📶"
             android:textSize="18sp"
             android:layout_marginBottom="12dp" />
 

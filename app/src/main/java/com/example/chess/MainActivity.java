@@ -19,6 +19,7 @@ import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -60,6 +61,17 @@ public class MainActivity extends AppCompatActivity {
     private FrameLayout rootLayout;
     private TextView tvAtomicBadge;
     private boolean atomicMode = false;
+    private TextView tvFogBadge;
+    private boolean fogMode = false;
+    private boolean bluetoothMode = false;
+    private boolean isReceivingBluetoothMove = false;
+    private boolean wifiMode = false;
+    private boolean isReceivingWifiMove = false;
+    private String playerColor = "white";
+
+    // Состояние сетевой "Новой игры"
+    private boolean waitingForNewGameAck = false;
+    private boolean newGameDialogShowing = false;
 
     private final int BOARD_SIZE = 8;
 
@@ -177,6 +189,7 @@ public class MainActivity extends AppCompatActivity {
         btnNext = findViewById(R.id.btnNext);
         btnExportPgn = findViewById(R.id.btnExportPgn);
         tvAtomicBadge = findViewById(R.id.tvAtomicBadge);
+        tvFogBadge = findViewById(R.id.tvFogBadge);
 
         btnNewGame.setOnClickListener(v -> startNewGame());
         btnFlipBoard.setOnClickListener(v -> flipBoard());
@@ -190,11 +203,21 @@ public class MainActivity extends AppCompatActivity {
         if (atomicMode && tvAtomicBadge != null) {
             tvAtomicBadge.setVisibility(View.VISIBLE);
         }
+        if (fogMode && tvFogBadge != null) {
+            tvFogBadge.setVisibility(View.VISIBLE);
+        }
         loadTensaMemory();
         loadOpeningBook();
 
+        if (bluetoothMode || wifiMode) {
+            clearSavedGame();
+            if (btnUndo != null) { btnUndo.setEnabled(false); btnUndo.setAlpha(0.4f); }
+            if (btnPrev != null) { btnPrev.setEnabled(false); btnPrev.setAlpha(0.4f); }
+            if (btnNext != null) { btnNext.setEnabled(false); btnNext.setAlpha(0.4f); }
+        }
+
         boolean loaded = false;
-        if (!trainingMode && hasSavedGame()) {
+        if (!trainingMode && !bluetoothMode && !wifiMode && hasSavedGame()) {
             loaded = loadGameState();
         }
 
@@ -277,7 +300,9 @@ public class MainActivity extends AppCompatActivity {
         if (intent == null) return;
 
         String mode = intent.getStringExtra(MenuActivity.EXTRA_MODE);
-        String playerColor = intent.getStringExtra(MenuActivity.EXTRA_PLAYER_COLOR);
+        this.playerColor = intent.getStringExtra(MenuActivity.EXTRA_PLAYER_COLOR);
+        if (this.playerColor == null) this.playerColor = "white";
+
         int aiLevelFromMenu = intent.getIntExtra(MenuActivity.EXTRA_AI_LEVEL, 0);
         int trainingGames = intent.getIntExtra(MenuActivity.EXTRA_TRAINING_GAMES, 0);
 
@@ -295,13 +320,31 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        fogMode = intent.getBooleanExtra(MenuActivity.EXTRA_FOG_MODE, false);
         atomicMode = intent.getBooleanExtra(MenuActivity.EXTRA_ATOMIC_MODE, false);
-        if (atomicMode) {
+        bluetoothMode = intent.getBooleanExtra(MenuActivity.EXTRA_BLUETOOTH_MODE, false);
+        wifiMode = intent.getBooleanExtra(MenuActivity.EXTRA_WIFI_MODE, false);
+        if (!bluetoothMode && "bluetooth".equals(mode)) {
+            bluetoothMode = true;
+        }
+        if (!wifiMode && "wifi".equals(mode)) {
+            wifiMode = true;
+        }
+
+        if (wifiMode) {
+            aiLevel = 0;
+            aiPlaysWhite = false;
+            setupWifiListener();
+        } else if (bluetoothMode) {
+            aiLevel = 0;
+            aiPlaysWhite = false;
+            setupBluetoothListener();
+        } else if (atomicMode) {
             aiLevel = 0;
             aiPlaysWhite = false;
         }
 
-        if ("bot".equals(mode) && !atomicMode) {
+        if ("bot".equals(mode) && !atomicMode && !bluetoothMode && !wifiMode) {
             aiLevel = aiLevelFromMenu;
         } else {
             aiLevel = 0;
@@ -320,6 +363,92 @@ public class MainActivity extends AppCompatActivity {
             blackTimeMs = timeBaseSeconds * 1000L;
             timeIncrementMs = timeIncrementSeconds * 1000;
         }
+    }
+
+    private void setupWifiListener() {
+        WifiSocketManager.getInstance().setListener(new WifiSocketManager.WifiGameListener() {
+            @Override
+            public void onConnected(String myColor) {}
+
+            @Override
+            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol) {
+                Log.d("TENSA_DEBUG", "Wi-Fi opponent move received: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
+                runOnUiThread(() -> {
+                    isReceivingWifiMove = true;
+                    movePiece(fromRow, fromCol, toRow, toCol);
+                    renderBoard();
+                    applyLastMoveHighlight();
+                    isReceivingWifiMove = false;
+                });
+            }
+
+            @Override
+            public void onNewGameRequested() {
+                runOnUiThread(MainActivity.this::handleOpponentNewGameRequest);
+            }
+
+            @Override
+            public void onNewGameAccepted() {
+                runOnUiThread(MainActivity.this::handleNewGameAccepted);
+            }
+
+            @Override
+            public void onDisconnected() {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "Соперник отключился от Wi-Fi!", Toast.LENGTH_LONG).show();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+    }
+
+    private void setupBluetoothListener() {
+        BluetoothManager.getInstance().setListener(new BluetoothManager.BluetoothGameListener() {
+            @Override
+            public void onConnected(String myColor) {}
+
+            @Override
+            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol) {
+                Log.d("TENSA_DEBUG", "Bluetooth opponent move received: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
+                runOnUiThread(() -> {
+                    isReceivingBluetoothMove = true;
+                    movePiece(fromRow, fromCol, toRow, toCol);
+                    renderBoard();
+                    applyLastMoveHighlight();
+                    isReceivingBluetoothMove = false;
+                });
+            }
+
+            @Override
+            public void onNewGameRequested() {
+                runOnUiThread(MainActivity.this::handleOpponentNewGameRequest);
+            }
+
+            @Override
+            public void onNewGameAccepted() {
+                runOnUiThread(MainActivity.this::handleNewGameAccepted);
+            }
+
+            @Override
+            public void onDisconnected() {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "Соперник отключился!", Toast.LENGTH_LONG).show();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     private void backToMenu() {
@@ -486,7 +615,7 @@ public class MainActivity extends AppCompatActivity {
     // ============================================================
 
     private void saveGameState() {
-        if (trainingMode) return;
+        if (trainingMode || bluetoothMode || wifiMode) return;
         if (gameOver) {
             getSharedPreferences("chess_save", MODE_PRIVATE).edit().clear().apply();
             return;
@@ -522,6 +651,8 @@ public class MainActivity extends AppCompatActivity {
         editor.putBoolean("aiPlaysWhite", aiPlaysWhite);
         editor.putBoolean("isPlayerMakingMoves", isPlayerMakingMoves);
         editor.putBoolean("atomicMode", atomicMode);
+        editor.putBoolean("fogMode", fogMode);
+        editor.putBoolean("wifiMode", wifiMode);
 
         StringBuilder notStr = new StringBuilder();
         for (String n : notationList) {
@@ -581,6 +712,11 @@ public class MainActivity extends AppCompatActivity {
             if (atomicMode && tvAtomicBadge != null) {
                 tvAtomicBadge.setVisibility(View.VISIBLE);
             }
+            fogMode = prefs.getBoolean("fogMode", false);
+            if (fogMode && tvFogBadge != null) {
+                tvFogBadge.setVisibility(View.VISIBLE);
+            }
+            wifiMode = prefs.getBoolean("wifiMode", false);
 
             notationList.clear();
             String notStr = prefs.getString("notation", "");
@@ -1070,22 +1206,74 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private boolean isSquareVisibleToPlayer(int row, int col, boolean isWhite) {
+        char pieceOnSquare = board[row][col];
+        if (pieceOnSquare != '.' && Character.isUpperCase(pieceOnSquare) == isWhite) {
+            return true;
+        }
+        if (isSquareAttacked(row, col, isWhite)) {
+            return true;
+        }
+        int direction = isWhite ? 1 : -1;
+        int pawnRow = row + direction;
+        if (pawnRow >= 0 && pawnRow < BOARD_SIZE) {
+            char pawnChar = isWhite ? 'P' : 'p';
+            for (int dc = -1; dc <= 1; dc++) {
+                int pawnCol = col + dc;
+                if (pawnCol >= 0 && pawnCol < BOARD_SIZE) {
+                    if (board[pawnRow][pawnCol] == pawnChar) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private void renderBoard() {
+        boolean perspectiveIsWhite;
+        if (wifiMode || bluetoothMode) {
+            // В сетевой игре туман считается от цвета конкретного игрока
+            perspectiveIsWhite = !"black".equals(playerColor);
+        } else if (aiLevel != 0) {
+            perspectiveIsWhite = !aiPlaysWhite;
+        } else {
+            perspectiveIsWhite = whiteTurn;
+        }
+
         for (int row = 0; row < BOARD_SIZE; row++) {
             for (int col = 0; col < BOARD_SIZE; col++) {
+                FrameLayout frame = cellsFrame[row][col];
                 ImageView iv = cellsImage[row][col];
                 char piece = board[row][col];
 
-                if (piece == '.') {
-                    iv.setImageDrawable(null);
-                    continue;
+                iv.setAlpha(1f);
+
+                boolean isVisible = true;
+                if (fogMode && !gameOver) {
+                    isVisible = isSquareVisibleToPlayer(row, col, perspectiveIsWhite);
                 }
 
-                int resId = getPieceDrawable(piece);
-                if (resId != 0) {
-                    iv.setImageResource(resId);
-                } else {
+                if (!isVisible) {
+                    frame.setBackgroundColor(Color.parseColor("#383838"));
                     iv.setImageDrawable(null);
+                } else {
+                    if ((row + col) % 2 == 0) {
+                        frame.setBackgroundColor(Color.parseColor(LIGHT_COLOR));
+                    } else {
+                        frame.setBackgroundColor(Color.parseColor(DARK_COLOR));
+                    }
+
+                    if (piece == '.') {
+                        iv.setImageDrawable(null);
+                    } else {
+                        int resId = getPieceDrawable(piece);
+                        if (resId != 0) {
+                            iv.setImageResource(resId);
+                        } else {
+                            iv.setImageDrawable(null);
+                        }
+                    }
                 }
             }
         }
@@ -1118,6 +1306,11 @@ public class MainActivity extends AppCompatActivity {
         if (gameOver) return;
         if (viewIndex != -1) return;
         if (aiLevel != 0 && whiteTurn == aiPlaysWhite) return;
+
+        if (wifiMode || bluetoothMode) {
+            boolean amIWhite = !"black".equals(playerColor);
+            if (whiteTurn != amIWhite) return;
+        }
 
         char piece = board[row][col];
 
@@ -1205,6 +1398,15 @@ public class MainActivity extends AppCompatActivity {
         lastMoveFromCol = fromCol;
         lastMoveToRow = toRow;
         lastMoveToCol = toCol;
+
+        if (bluetoothMode && !isReceivingBluetoothMove) {
+            Log.d("TENSA_DEBUG", "Sending Bluetooth move: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
+            BluetoothManager.getInstance().sendMove(fromRow, fromCol, toRow, toCol);
+        }
+        if (wifiMode && !isReceivingWifiMove) {
+            Log.d("TENSA_DEBUG", "Sending Wi-Fi move: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
+            WifiSocketManager.getInstance().sendMove(fromRow, fromCol, toRow, toCol);
+        }
 
         updateCastlingFlags(fromRow, fromCol);
 
@@ -2107,6 +2309,18 @@ public class MainActivity extends AppCompatActivity {
     // ============================================================
 
     private void startNewGame() {
+        // В сетевой партии "Новая игра" = сдача: победа засчитывается
+        // сопернику, а доска сбрасывается у обоих после его подтверждения.
+        if (bluetoothMode || wifiMode) {
+            requestOnlineNewGame();
+            return;
+        }
+        resetBoardToInitial();
+    }
+
+    private void resetBoardToInitial() {
+        waitingForNewGameAck = false;
+        newGameDialogShowing = false;
         stopTimer();
         clearSavedGame();
         resetCounters();
@@ -2177,6 +2391,61 @@ public class MainActivity extends AppCompatActivity {
         }
 
         maybeAIMove();
+    }
+
+    // ============================================================
+    // СЕТЕВАЯ "НОВАЯ ИГРА"
+    // ============================================================
+
+    private void requestOnlineNewGame() {
+        if (waitingForNewGameAck) return;
+        waitingForNewGameAck = true;
+        gameOver = true;
+        stopTimer();
+        sendOnlineCommand("NEWGAME");
+        tvStatus.setText("Ожидание соперника...");
+    }
+
+    private void handleOpponentNewGameRequest() {
+        // Соперник нажал "Новая игра" — значит, он сдался, а мы победили.
+        if (newGameDialogShowing) return;
+        if (isFinishing() || isDestroyed()) {
+            // Мы уже не на игровом экране — просто подтверждаем, чтобы соперник не завис.
+            sendOnlineCommand("NEWGAME_OK");
+            return;
+        }
+        newGameDialogShowing = true;
+        gameOver = true;
+        stopTimer();
+        tvStatus.setText("Соперник начал новую игру. Вы победили!");
+
+        new AlertDialog.Builder(this)
+                .setTitle("Победа! 🏆")
+                .setMessage("Соперник начал новую игру.\nВы победили!\n\n"
+                        + "Нажмите «ОК», чтобы начать новую партию.")
+                .setPositiveButton("ОК", (dialog, which) -> {
+                    newGameDialogShowing = false;
+                    sendOnlineCommand("NEWGAME_OK");
+                    resetBoardToInitial();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void handleNewGameAccepted() {
+        // Соперник подтвердил новую игру — сбрасываем доску и у себя.
+        if (isFinishing() || isDestroyed()) return;
+        waitingForNewGameAck = false;
+        resetBoardToInitial();
+        Toast.makeText(this, "Новая игра", Toast.LENGTH_SHORT).show();
+    }
+
+    private void sendOnlineCommand(String command) {
+        if (bluetoothMode) {
+            BluetoothManager.getInstance().sendCommand(command);
+        } else if (wifiMode) {
+            WifiSocketManager.getInstance().sendCommand(command);
+        }
     }
 
     private void flipBoard() {
