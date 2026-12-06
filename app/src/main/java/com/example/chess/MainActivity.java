@@ -62,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnPrev;
     private Button btnNext;
     private Button btnExportPgn;
+    private Button btnHint;
     private FrameLayout rootLayout;
     private TextView tvAtomicBadge;
     private boolean atomicMode = false;
@@ -86,6 +87,7 @@ public class MainActivity extends AppCompatActivity {
     private final String MOVE_DOT_COLOR = "#7FB77E";
     private final String CAPTURE_RING_COLOR = "#D9534F";
     private final String LAST_MOVE_COLOR = "#8033B5E5";
+    private final String HINT_COLOR = "#99FF9800";
 
     private final int ANIM_DURATION = 250;
 
@@ -130,6 +132,14 @@ public class MainActivity extends AppCompatActivity {
     private static final long STOCKFISH_NET_SIZE = 98511183L;
     private static final long STOCKFISH_MOVETIME_MS = 1500;
     private static final long STOCKFISH_TIMEOUT_MS = 20000;
+
+    private static final long HINT_MOVETIME_MS = 1000;
+    private static final long HINT_TIMEOUT_MS = 15000;
+    private int hintGeneration = 0;
+    private int hintFromRow = -1;
+    private int hintFromCol = -1;
+    private int hintToRow = -1;
+    private int hintToCol = -1;
 
     private volatile StockfishUciEngine stockfishEngine;
     private ExecutorService stockfishExecutor;
@@ -234,6 +244,7 @@ public class MainActivity extends AppCompatActivity {
         btnPrev = findViewById(R.id.btnPrev);
         btnNext = findViewById(R.id.btnNext);
         btnExportPgn = findViewById(R.id.btnExportPgn);
+        btnHint = findViewById(R.id.btnHint);
         tvAtomicBadge = findViewById(R.id.tvAtomicBadge);
         tvFogBadge = findViewById(R.id.tvFogBadge);
 
@@ -244,6 +255,7 @@ public class MainActivity extends AppCompatActivity {
         btnPrev.setOnClickListener(v -> prevMove());
         btnNext.setOnClickListener(v -> nextMove());
         btnExportPgn.setOnClickListener(v -> exportPgn());
+        btnHint.setOnClickListener(v -> requestHint());
 
         readSettingsFromMenu();
         if (atomicMode && tvAtomicBadge != null) {
@@ -276,6 +288,7 @@ public class MainActivity extends AppCompatActivity {
         updateStatusWithCheck();
         updateNotationDisplay();
         checkGameEnd();
+        updateHintButtonVisibility();
 
         if (timerEnabled) {
             layoutTimer.setVisibility(View.VISIBLE);
@@ -339,6 +352,7 @@ public class MainActivity extends AppCompatActivity {
             hiddenAchievementTimer = null;
         }
         phraseHandler.removeCallbacksAndMessages(null);
+        cancelHint();
         shutdownStockfish();
     }
 
@@ -499,6 +513,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void backToMenu() {
+        cancelHint();
         cancelStockfishSearch();
         stopTimer();
         if (hiddenAchievementTimer != null) {
@@ -922,6 +937,7 @@ public class MainActivity extends AppCompatActivity {
         if (viewIndex != -1) return;
         if (history.size() < 2) return;
 
+        cancelHint();
         cancelStockfishSearch();
 
         int stepsToUndo;
@@ -1412,6 +1428,8 @@ public class MainActivity extends AppCompatActivity {
     // ============================================================
 
     private void movePiece(int fromRow, int fromCol, int toRow, int toCol) {
+        cancelHint();
+
         if (!trainingMode) {
             String notation = generateMoveNotation(fromRow, fromCol, toRow, toCol);
             notationList.add(notation);
@@ -1602,6 +1620,7 @@ public class MainActivity extends AppCompatActivity {
     // ============================================================
 
     private void selectCell(int row, int col) {
+        clearHintHighlight();
         selectedRow = row;
         selectedCol = col;
         cellsFrame[row][col].setBackgroundColor(Color.parseColor(HIGHLIGHT_COLOR));
@@ -2354,6 +2373,7 @@ public class MainActivity extends AppCompatActivity {
         } else {
             updateStatus();
         }
+        updateHintButtonState();
     }
 
     private void updateCaptured(char capturedPiece) {
@@ -2413,6 +2433,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void resetBoardToInitial() {
+        cancelHint();
         cancelStockfishSearch();
         stockfishInitFailed = false;
         waitingForNewGameAck = false;
@@ -2486,6 +2507,7 @@ public class MainActivity extends AppCompatActivity {
             hiddenAchievementTimer.start();
         }
 
+        updateHintButtonVisibility();
         maybeAIMove();
     }
 
@@ -2578,6 +2600,163 @@ public class MainActivity extends AppCompatActivity {
             case 3: makeSaidMove(); break;
             case 4: makeTensaMove(); break;
             case AI_STOCKFISH: makeStockfishMove(); break;
+        }
+    }
+
+    private void updateHintButtonVisibility() {
+        if (btnHint == null) return;
+        boolean visible = aiLevel != 0 && !atomicMode && !trainingMode
+                && !bluetoothMode && !wifiMode && !fogMode;
+        btnHint.setVisibility(visible ? View.VISIBLE : View.GONE);
+        updateHintButtonState();
+    }
+
+    private void updateHintButtonState() {
+        if (btnHint == null || btnHint.getVisibility() != View.VISIBLE) return;
+        btnHint.setEnabled(!gameOver && whiteTurn != aiPlaysWhite);
+    }
+
+    private void requestHint() {
+        if (stockfishShutdown || btnHint == null) return;
+        if (trainingMode || aiLevel == 0 || atomicMode || bluetoothMode
+                || wifiMode || fogMode) {
+            return;
+        }
+        if (gameOver) {
+            Toast.makeText(this, "Игра окончена", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (viewIndex != -1) {
+            Toast.makeText(this, "Вернитесь к текущей позиции", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (whiteTurn == aiPlaysWhite) {
+            Toast.makeText(this, "Сейчас ход бота", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final String fen = buildFen();
+        if (fen == null) return;
+        final int generation = ++hintGeneration;
+
+        btnHint.setEnabled(false);
+        btnHint.setText("Подсказка...");
+        tvStatus.setText("Stockfish ищет подсказку...");
+
+        ensureStockfishExecutor().execute(() -> {
+            String best = null;
+            try {
+                StockfishUciEngine engine = ensureStockfishEngine();
+                if (engine != null && generation == hintGeneration) {
+                    best = engine.getBestMove(fen, HINT_MOVETIME_MS, HINT_TIMEOUT_MS);
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Hint failed", t);
+            }
+
+            final String move = best;
+            runOnUiThread(() -> {
+                if (generation != hintGeneration) return;
+                btnHint.setEnabled(true);
+                btnHint.setText("Подсказка");
+
+                if (gameOver || whiteTurn == aiPlaysWhite || !fen.equals(buildFen())) {
+                    updateStatusWithCheck();
+                    return;
+                }
+
+                if (move == null) {
+                    Log.w(TAG, "Stockfish hint returned no move");
+                    Toast.makeText(this, "Stockfish не смог найти подсказку",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Log.i(TAG, "Stockfish hint: " + move);
+                    showHint(move);
+                }
+                updateStatusWithCheck();
+            });
+        });
+    }
+
+    private void showHint(String uci) {
+        if (uci == null || uci.length() < 4) return;
+        try {
+            int fromCol = uci.charAt(0) - 'a';
+            int fromRow = 8 - (uci.charAt(1) - '0');
+            int toCol = uci.charAt(2) - 'a';
+            int toRow = 8 - (uci.charAt(3) - '0');
+
+            if (fromRow < 0 || fromRow >= BOARD_SIZE
+                    || fromCol < 0 || fromCol >= BOARD_SIZE
+                    || toRow < 0 || toRow >= BOARD_SIZE
+                    || toCol < 0 || toCol >= BOARD_SIZE) {
+                return;
+            }
+
+            char piece = board[fromRow][fromCol];
+            if (piece == '.') return;
+            if (Character.isUpperCase(piece) != whiteTurn) return;
+
+            boolean basic = canMove(fromRow, fromCol, toRow, toCol)
+                    || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)
+                    || isCastling(fromRow, fromCol, toRow, toCol, piece);
+            if (!basic || !isMoveLegal(fromRow, fromCol, toRow, toCol)) return;
+
+            String san = generateMoveNotation(fromRow, fromCol, toRow, toCol);
+            clearSelection();
+            clearMoveHighlights();
+
+            int cellSize = cellsFrame[0][0].getLayoutParams().width;
+            cellsFrame[fromRow][fromCol].setForeground(
+                    createRectDrawable(cellSize, HINT_COLOR));
+            cellsFrame[toRow][toCol].setForeground(
+                    createRectDrawable(cellSize, HINT_COLOR));
+
+            hintFromRow = fromRow;
+            hintFromCol = fromCol;
+            hintToRow = toRow;
+            hintToCol = toCol;
+
+            Toast.makeText(this, "Подсказка Stockfish: " + san + " (" + uci + ")",
+                    Toast.LENGTH_LONG).show();
+
+            chessBoard.postDelayed(() -> {
+                if (hintFromRow == fromRow && hintFromCol == fromCol
+                        && hintToRow == toRow && hintToCol == toCol) {
+                    clearHintHighlight();
+                }
+            }, 5000);
+        } catch (Throwable t) {
+            Log.e(TAG, "Cannot show hint", t);
+        }
+    }
+
+    private void clearHintHighlight() {
+        if (hintFromRow == -1) return;
+        int fr = hintFromRow;
+        int fc = hintFromCol;
+        int tr = hintToRow;
+        int tc = hintToCol;
+        hintFromRow = -1;
+        hintFromCol = -1;
+        hintToRow = -1;
+        hintToCol = -1;
+
+        if (fr >= 0 && fr < BOARD_SIZE && fc >= 0 && fc < BOARD_SIZE) {
+            cellsFrame[fr][fc].setForeground(null);
+        }
+        if (tr >= 0 && tr < BOARD_SIZE && tc >= 0 && tc < BOARD_SIZE) {
+            cellsFrame[tr][tc].setForeground(null);
+        }
+        applyLastMoveHighlight();
+    }
+
+    private void cancelHint() {
+        hintGeneration++;
+        clearHintHighlight();
+        if (btnHint != null) {
+            btnHint.setEnabled(true);
+            btnHint.setText("Подсказка");
         }
     }
 

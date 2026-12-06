@@ -268,6 +268,19 @@
                 android:paddingEnd="16dp"
                 android:text="Экспорт PGN" />
 
+            <Button
+                android:id="@+id/btnHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/button_bg"
+                app:backgroundTint="#FF9800"
+                android:textColor="#FFFFFF"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="Подсказка"
+                android:visibility="gone" />
+
         </LinearLayout>
 
     </LinearLayout>

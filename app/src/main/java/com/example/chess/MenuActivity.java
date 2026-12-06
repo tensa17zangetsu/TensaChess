@@ -39,6 +39,7 @@ public class MenuActivity extends AppCompatActivity {
     private Button btnBluetoothGame;
     private Button btnOnlineGame;
     private Button btnTrainTensa;
+    private Button btnResetTensaMemory;
     private Button btnServerSettings;
 
     @Override
@@ -56,6 +57,7 @@ public class MenuActivity extends AppCompatActivity {
         btnBluetoothGame = findViewById(R.id.btnBluetoothGame);
         btnOnlineGame = findViewById(R.id.btnOnlineGame);
         btnTrainTensa = findViewById(R.id.btnTrainTensa);
+        btnResetTensaMemory = findViewById(R.id.btnResetTensaMemory);
         btnServerSettings = findViewById(R.id.btnServerSettings);
 
         // Загрузка сохранённого URL сервера
@@ -106,6 +108,7 @@ public class MenuActivity extends AppCompatActivity {
         btnBluetoothGame.setOnClickListener(v -> startBluetoothActivity());
         btnOnlineGame.setOnClickListener(v -> showOnlineDialog());
         btnTrainTensa.setOnClickListener(v -> showTrainingDialog());
+        btnResetTensaMemory.setOnClickListener(v -> showResetTensaMemoryDialog());
         btnServerSettings.setOnClickListener(v -> showServerSettingsDialog());
     }
 
@@ -286,6 +289,20 @@ public class MenuActivity extends AppCompatActivity {
                         OnlineManager.getInstance().setServerUrl(newUrl);
                         Toast.makeText(MenuActivity.this, "Адрес сохранён!", Toast.LENGTH_SHORT).show();
                     }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void showResetTensaMemoryDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Сбросить память Tensa?")
+                .setMessage("Будут удалены все накопленные предпочтения ходов Tensa. "
+                        + "Достижения, настройки и сохранённая партия не пострадают.")
+                .setPositiveButton("Сбросить", (dialog, which) -> {
+                    getSharedPreferences("tensa_memory", MODE_PRIVATE)
+                            .edit().clear().apply();
+                    Toast.makeText(this, "Память Tensa сброшена", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
