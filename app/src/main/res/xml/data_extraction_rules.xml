@@ -5,10 +5,9 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <!-- The NNUE network is a large cache and can be re-copied from assets. -->
+        <exclude domain="file" path="nn-1a298aa575a0.nnue" />
+        <exclude domain="file" path="nn-1a298aa575a0.nnue.tmp" />
     </cloud-backup>
     <!--
     <device-transfer>

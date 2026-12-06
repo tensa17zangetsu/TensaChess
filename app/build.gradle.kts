@@ -30,6 +30,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    packaging {
+        jniLibs {
+            // The Stockfish UCI binary is packaged as libstockfish_bin.so.
+            // Legacy packaging extracts it into nativeLibraryDir, where Android
+            // allows the app to execute it.
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {

@@ -6,8 +6,7 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- The NNUE network is a large cache and can be re-copied from assets. -->
+    <exclude domain="file" path="nn-1a298aa575a0.nnue" />
+    <exclude domain="file" path="nn-1a298aa575a0.nnue.tmp" />
 </full-backup-content>

@@ -26,6 +26,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
@@ -34,6 +36,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -116,6 +120,24 @@ public class MainActivity extends AppCompatActivity {
     private int aiLevel = 0;
     private boolean aiPlaysWhite = false;
 
+    // ============================================================
+    // HIKARU NAKAMURA (Stockfish)
+    // ============================================================
+
+    private static final int AI_STOCKFISH = 5;
+    private static final int STOCKFISH_ELO = 2850;
+    private static final String STOCKFISH_NET = "nn-1a298aa575a0.nnue";
+    private static final long STOCKFISH_NET_SIZE = 98511183L;
+    private static final long STOCKFISH_MOVETIME_MS = 1500;
+    private static final long STOCKFISH_TIMEOUT_MS = 20000;
+
+    private volatile StockfishUciEngine stockfishEngine;
+    private ExecutorService stockfishExecutor;
+    private volatile int stockfishGeneration = 0;
+    private volatile boolean stockfishInitFailed = false;
+    private volatile boolean stockfishShutdown = false;
+    private final Object stockfishLock = new Object();
+
     private HashMap<String, Integer> tensaMemoryWhite = new HashMap<>();
     private HashMap<String, Integer> tensaMemoryBlack = new HashMap<>();
     private List<String> tensaMoveKeysWhite = new ArrayList<>();
@@ -136,13 +158,33 @@ public class MainActivity extends AppCompatActivity {
     private final int TRAINING_MAX_HALF_MOVES = 200;
     private final int TRAINING_DELAY_MS = 100;
 
-    // Случайность 5% (золотая середина)
+    // Случайность 0%: Tensa должна играть стабильно и не зевать фигуры.
     private final int TENSA_RANDOM_PERCENT = 0;
-    private final int MEMORY_WEIGHT = 5;
+    private final int MEMORY_WEIGHT = 2;
+    private final int MEMORY_BONUS_LIMIT = 10;
 
     private final long TENSA_TIME_LIMIT_MS = 2500;
+    private final int TENSA_MAX_DEPTH = 6;
+    private final int TENSA_MAX_QUIESCENCE_DEPTH = 10;
+    private final int MATE_SCORE = 100000;
+    private final int INF_SCORE = 1000000;
+
+    private static final int[][] KNIGHT_OFFSETS = {
+            {-2, -1}, {-2, 1}, {-1, -2}, {-1, 2},
+            {1, -2}, {1, 2}, {2, -1}, {2, 1}
+    };
+
     private long tensaStartTime = 0;
     private boolean tensaTimeExpired = false;
+    private int tensaNodes = 0;
+
+    // Во время поиска последний ход должен быть локальным для варианта,
+    // иначе взятие на проходе будет считаться по ходу из реальной партии.
+    private boolean searchUseLastMove = false;
+    private int searchLastFromRow = -1;
+    private int searchLastFromCol = -1;
+    private int searchLastToRow = -1;
+    private int searchLastToCol = -1;
 
     private List<String> positionHistory = new ArrayList<>();
     private int halfMovesSinceCaptureOrPawn = 0;
@@ -293,6 +335,7 @@ public class MainActivity extends AppCompatActivity {
             hiddenAchievementTimer = null;
         }
         phraseHandler.removeCallbacksAndMessages(null);
+        shutdownStockfish();
     }
 
     private void readSettingsFromMenu() {
@@ -452,6 +495,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void backToMenu() {
+        cancelStockfishSearch();
         stopTimer();
         if (hiddenAchievementTimer != null) {
             hiddenAchievementTimer.cancel();
@@ -599,6 +643,9 @@ public class MainActivity extends AppCompatActivity {
             phrase = phrases[random.nextInt(phrases.length)];
         } else if (aiLevel == 4) {
             String[] phrases = {"Я рассчитал это на 3 хода вперёд.", "Твоя позиция слабеет.", "Сопротивление бесполезно.", "Я обучался на сотнях партий.", "Интересный ход. Но не лучший.", "Я вижу мат через 5 ходов."};
+            phrase = phrases[random.nextInt(phrases.length)];
+        } else if (aiLevel == AI_STOCKFISH) {
+            String[] phrases = {"2850 Elo. Ты уверен в этом ходе?", "Я Хикару Накамура.", "Этот ход был предсказуем.", "Сопротивление бесполезно.", "Я вижу тактику за горизонтом.", "Шахматы — это просто."};
             phrase = phrases[random.nextInt(phrases.length)];
         }
 
@@ -871,6 +918,8 @@ public class MainActivity extends AppCompatActivity {
         if (viewIndex != -1) return;
         if (history.size() < 2) return;
 
+        cancelStockfishSearch();
+
         int stepsToUndo;
         if (aiLevel == 0) {
             stepsToUndo = 1;
@@ -896,6 +945,10 @@ public class MainActivity extends AppCompatActivity {
 
         if (timerEnabled && !gameOver) {
             startTimer();
+        }
+
+        if (aiLevel != 0 && whiteTurn == aiPlaysWhite) {
+            maybeAIMove();
         }
     }
 
@@ -1751,12 +1804,17 @@ public class MainActivity extends AppCompatActivity {
         int dCol = toCol - fromCol;
         if (Math.abs(dCol) != 1 || dRow != direction) return false;
         if (board[toRow][toCol] != '.') return false;
-        if (lastMoveFromRow == -1) return false;
-        char lastMovedPiece = board[lastMoveToRow][lastMoveToCol];
+
+        int lastFromRow = searchUseLastMove ? searchLastFromRow : lastMoveFromRow;
+        int lastToRow = searchUseLastMove ? searchLastToRow : lastMoveToRow;
+        int lastToCol = searchUseLastMove ? searchLastToCol : lastMoveToCol;
+
+        if (lastFromRow == -1) return false;
+        char lastMovedPiece = board[lastToRow][lastToCol];
         if (Character.toLowerCase(lastMovedPiece) != 'p') return false;
-        int lastMoveDistance = Math.abs(lastMoveToRow - lastMoveFromRow);
+        int lastMoveDistance = Math.abs(lastToRow - lastFromRow);
         if (lastMoveDistance != 2) return false;
-        if (lastMoveToCol != toCol || lastMoveToRow != fromRow) return false;
+        if (lastToCol != toCol || lastToRow != fromRow) return false;
         return true;
     }
 
@@ -1816,14 +1874,61 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean isSquareAttacked(int targetRow, int targetCol, boolean byWhite) {
-        for (int r = 0; r < BOARD_SIZE; r++) {
-            for (int c = 0; c < BOARD_SIZE; c++) {
-                char piece = board[r][c];
-                if (piece == '.') continue;
-                boolean pieceIsWhite = Character.isUpperCase(piece);
-                if (pieceIsWhite != byWhite) continue;
-                if (canMove(r, c, targetRow, targetCol)) return true;
+        // Пешки атакуют по диагонали, а не вперёд.
+        int pawnRow = byWhite ? targetRow + 1 : targetRow - 1;
+        if (pawnRow >= 0 && pawnRow < BOARD_SIZE) {
+            char pawn = byWhite ? 'P' : 'p';
+            if (targetCol > 0 && board[pawnRow][targetCol - 1] == pawn) return true;
+            if (targetCol < BOARD_SIZE - 1 && board[pawnRow][targetCol + 1] == pawn) return true;
+        }
+
+        char knight = byWhite ? 'N' : 'n';
+        for (int[] offset : KNIGHT_OFFSETS) {
+            int r = targetRow + offset[0];
+            int c = targetCol + offset[1];
+            if (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE
+                    && board[r][c] == knight) {
+                return true;
             }
+        }
+
+        char king = byWhite ? 'K' : 'k';
+        for (int dr = -1; dr <= 1; dr++) {
+            for (int dc = -1; dc <= 1; dc++) {
+                if (dr == 0 && dc == 0) continue;
+                int r = targetRow + dr;
+                int c = targetCol + dc;
+                if (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE
+                        && board[r][c] == king) {
+                    return true;
+                }
+            }
+        }
+
+        char rook = byWhite ? 'R' : 'r';
+        char bishop = byWhite ? 'B' : 'b';
+        char queen = byWhite ? 'Q' : 'q';
+
+        return attackedAlong(targetRow, targetCol, 1, 0, rook, queen)
+                || attackedAlong(targetRow, targetCol, -1, 0, rook, queen)
+                || attackedAlong(targetRow, targetCol, 0, 1, rook, queen)
+                || attackedAlong(targetRow, targetCol, 0, -1, rook, queen)
+                || attackedAlong(targetRow, targetCol, 1, 1, bishop, queen)
+                || attackedAlong(targetRow, targetCol, 1, -1, bishop, queen)
+                || attackedAlong(targetRow, targetCol, -1, 1, bishop, queen)
+                || attackedAlong(targetRow, targetCol, -1, -1, bishop, queen);
+    }
+
+    private boolean attackedAlong(int row, int col, int dr, int dc, char slider1, char slider2) {
+        int r = row + dr;
+        int c = col + dc;
+        while (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE) {
+            char piece = board[r][c];
+            if (piece != '.') {
+                return piece == slider1 || piece == slider2;
+            }
+            r += dr;
+            c += dc;
         }
         return false;
     }
@@ -2319,6 +2424,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void resetBoardToInitial() {
+        cancelStockfishSearch();
+        stockfishInitFailed = false;
         waitingForNewGameAck = false;
         newGameDialogShowing = false;
         stopTimer();
@@ -2481,6 +2588,7 @@ public class MainActivity extends AppCompatActivity {
             case 2: makeMaratMove(); break;
             case 3: makeSaidMove(); break;
             case 4: makeTensaMove(); break;
+            case AI_STOCKFISH: makeStockfishMove(); break;
         }
     }
 
@@ -2552,6 +2660,7 @@ public class MainActivity extends AppCompatActivity {
 
         tensaStartTime = System.currentTimeMillis();
         tensaTimeExpired = false;
+        tensaNodes = 0;
 
         int[] bookMove = findBookMove();
         if (bookMove != null) {
@@ -2573,58 +2682,76 @@ public class MainActivity extends AppCompatActivity {
         HashMap<String, Integer> memory = isWhiteSide ? tensaMemoryWhite : tensaMemoryBlack;
         List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
 
-        if (random.nextInt(100) < TENSA_RANDOM_PERCENT) {
+        if (TENSA_RANDOM_PERCENT > 0 && random.nextInt(100) < TENSA_RANDOM_PERCENT) {
             int[] move = legalMoves.get(random.nextInt(legalMoves.size()));
             moveKeys.add(getMoveKey(move[0], move[1], move[2], move[3]));
             movePiece(move[0], move[1], move[2], move[3]);
             return;
         }
 
-        java.util.Collections.sort(legalMoves, (m1, m2) -> {
-            int val1 = getCaptureValue(m1[2], m1[3]);
-            int val2 = getCaptureValue(m2[2], m2[3]);
-            return Integer.compare(val2, val1);
-        });
+        orderTensaMoves(legalMoves);
 
-        int[] bestMove = null;
-        int bestScore = Integer.MIN_VALUE;
-        int alpha = Integer.MIN_VALUE;
-        int beta = Integer.MAX_VALUE;
+        int[] completedBest = null;
 
-        int depth = 3; // Увеличена глубина
+        searchUseLastMove = true;
+        searchLastFromRow = lastMoveFromRow;
+        searchLastFromCol = lastMoveFromCol;
+        searchLastToRow = lastMoveToRow;
+        searchLastToCol = lastMoveToCol;
+        try {
+            // Итеративное углубление: если время кончилось посреди глубины,
+            // результат этой глубины выбрасывается, а не используется частично.
+            for (int depth = 1; depth <= TENSA_MAX_DEPTH; depth++) {
+                if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+                    tensaTimeExpired = true;
+                    break;
+                }
+                if (completedBest != null) moveToFront(legalMoves, completedBest);
 
-        for (int[] move : legalMoves) {
-            if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
-                tensaTimeExpired = true;
-                break;
+                int alpha = -INF_SCORE;
+                int beta = INF_SCORE;
+                int bestScoreThisDepth = -INF_SCORE;
+                int[] bestMoveThisDepth = null;
+
+                for (int[] move : legalMoves) {
+                    if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+                        tensaTimeExpired = true;
+                        break;
+                    }
+
+                    MoveUndo undo = applyTensaMove(move);
+                    int score = -tensaSearch(depth - 1, -beta, -alpha, !isWhiteSide, 1);
+                    undoTensaMove(move, undo);
+
+                    if (tensaTimeExpired) break;
+
+                    int memoryBonus = memory.getOrDefault(
+                            getMoveKey(move[0], move[1], move[2], move[3]), 0);
+                    if (memoryBonus > MEMORY_BONUS_LIMIT) memoryBonus = MEMORY_BONUS_LIMIT;
+                    if (memoryBonus < -MEMORY_BONUS_LIMIT) memoryBonus = -MEMORY_BONUS_LIMIT;
+
+                    int totalScore = score + memoryBonus * MEMORY_WEIGHT;
+                    if (totalScore > bestScoreThisDepth) {
+                        bestScoreThisDepth = totalScore;
+                        bestMoveThisDepth = move;
+                    }
+                    if (totalScore > alpha) alpha = totalScore;
+                }
+
+                if (tensaTimeExpired) break;
+                if (bestMoveThisDepth != null) {
+                    completedBest = bestMoveThisDepth;
+                    if (bestScoreThisDepth >= MATE_SCORE - 1000) break;
+                }
             }
+        } finally {
+            searchUseLastMove = false;
+        }
 
-            char movingPiece = board[move[0]][move[1]];
-            char captured = board[move[2]][move[3]];
-            boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
-            char enPassantCaptured = '.';
-            if (isEnPassant) {
-                enPassantCaptured = board[move[0]][move[3]];
-                board[move[0]][move[3]] = '.';
-            }
-            board[move[2]][move[3]] = movingPiece;
-            board[move[0]][move[1]] = '.';
-
-            int score = minimax(depth, alpha, beta, false, isWhiteSide);
-
-            board[move[0]][move[1]] = movingPiece;
-            board[move[2]][move[3]] = captured;
-            if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
-
-            String moveKey = getMoveKey(move[0], move[1], move[2], move[3]);
-            int memoryBonus = memory.getOrDefault(moveKey, 0) * MEMORY_WEIGHT;
-
-            int totalScore = score + memoryBonus;
-            if (totalScore > bestScore) {
-                bestScore = totalScore;
-                bestMove = move;
-            }
-            if (totalScore > alpha) alpha = totalScore;
+        int[] bestMove = completedBest;
+        if (bestMove == null) {
+            // Крайний случай: даже глубина 1 не успела завершиться.
+            bestMove = pickFallbackMove(legalMoves, isWhiteSide);
         }
 
         if (bestMove != null) {
@@ -2633,79 +2760,538 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void orderTensaMoves(List<int[]> moves) {
+        moves.sort((m1, m2) -> Integer.compare(
+                getMoveOrderScore(m2),
+                getMoveOrderScore(m1)));
+    }
+
+    private int getMoveOrderScore(int[] move) {
+        char movingPiece = board[move[0]][move[1]];
+        char target = board[move[2]][move[3]];
+        int score = 0;
+
+        if (target != '.') {
+            // MVV-LVA: сначала дорогие взятия дешёвыми фигурами.
+            score += 10000 + getPieceValue(target) * 10 - getPieceValue(movingPiece);
+        } else if (isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece)) {
+            score += 10000 + 10;
+        }
+
+        if (Character.toLowerCase(movingPiece) == 'p' && (move[2] == 0 || move[2] == 7)) {
+            score += 9000;
+        }
+        return score;
+    }
+
+    private void moveToFront(List<int[]> moves, int[] best) {
+        for (int i = 0; i < moves.size(); i++) {
+            int[] m = moves.get(i);
+            if (m[0] == best[0] && m[1] == best[1] && m[2] == best[2] && m[3] == best[3]) {
+                moves.remove(i);
+                moves.add(0, m);
+                return;
+            }
+        }
+    }
+
+    private static class MoveUndo {
+        char captured;
+        char enPassantCaptured;
+        boolean enPassant;
+        boolean castling;
+        int rookRow;
+        int rookFromCol;
+        int rookToCol;
+        int prevLastFromRow;
+        int prevLastFromCol;
+        int prevLastToRow;
+        int prevLastToCol;
+    }
+
+    private MoveUndo applyTensaMove(int[] move) {
+        int fromRow = move[0];
+        int fromCol = move[1];
+        int toRow = move[2];
+        int toCol = move[3];
+
+        MoveUndo undo = new MoveUndo();
+        undo.prevLastFromRow = searchLastFromRow;
+        undo.prevLastFromCol = searchLastFromCol;
+        undo.prevLastToRow = searchLastToRow;
+        undo.prevLastToCol = searchLastToCol;
+
+        char movingPiece = board[fromRow][fromCol];
+        undo.captured = board[toRow][toCol];
+
+        undo.enPassant = isEnPassantCapture(fromRow, fromCol, toRow, toCol, movingPiece);
+        if (undo.enPassant) {
+            undo.enPassantCaptured = board[fromRow][toCol];
+            board[fromRow][toCol] = '.';
+            undo.captured = '.';
+        }
+
+        undo.castling = isCastling(fromRow, fromCol, toRow, toCol, movingPiece);
+        if (undo.castling) {
+            undo.rookRow = fromRow;
+            if (toCol > fromCol) {
+                undo.rookFromCol = 7;
+                undo.rookToCol = 5;
+            } else {
+                undo.rookFromCol = 0;
+                undo.rookToCol = 3;
+            }
+            board[undo.rookRow][undo.rookToCol] = board[undo.rookRow][undo.rookFromCol];
+            board[undo.rookRow][undo.rookFromCol] = '.';
+        }
+
+        board[toRow][toCol] = movingPiece;
+        board[fromRow][fromCol] = '.';
+
+        if (searchUseLastMove) {
+            searchLastFromRow = fromRow;
+            searchLastFromCol = fromCol;
+            searchLastToRow = toRow;
+            searchLastToCol = toCol;
+        }
+        return undo;
+    }
+
+    private void undoTensaMove(int[] move, MoveUndo undo) {
+        int fromRow = move[0];
+        int fromCol = move[1];
+        int toRow = move[2];
+        int toCol = move[3];
+
+        char movingPiece = board[toRow][toCol];
+        board[fromRow][fromCol] = movingPiece;
+        board[toRow][toCol] = undo.captured;
+
+        if (undo.enPassant) {
+            board[fromRow][toCol] = undo.enPassantCaptured;
+        }
+        if (undo.castling) {
+            board[undo.rookRow][undo.rookFromCol] = board[undo.rookRow][undo.rookToCol];
+            board[undo.rookRow][undo.rookToCol] = '.';
+        }
+
+        if (searchUseLastMove) {
+            searchLastFromRow = undo.prevLastFromRow;
+            searchLastFromCol = undo.prevLastFromCol;
+            searchLastToRow = undo.prevLastToRow;
+            searchLastToCol = undo.prevLastToCol;
+        }
+    }
+
+    private int[] pickFallbackMove(List<int[]> legalMoves, boolean isWhiteSide) {
+        int[] bestMove = legalMoves.get(0);
+        int bestScore = -INF_SCORE;
+
+        searchUseLastMove = true;
+        searchLastFromRow = lastMoveFromRow;
+        searchLastFromCol = lastMoveFromCol;
+        searchLastToRow = lastMoveToRow;
+        searchLastToCol = lastMoveToCol;
+        try {
+            for (int[] move : legalMoves) {
+                MoveUndo undo = applyTensaMove(move);
+                int score = -evaluateForColor(!isWhiteSide);
+
+                int toRow = move[2];
+                int toCol = move[3];
+                char movedPiece = board[toRow][toCol];
+                if (isSquareAttacked(toRow, toCol, !isWhiteSide)
+                        && !isSquareAttacked(toRow, toCol, isWhiteSide)) {
+                    score -= getPieceValue(movedPiece);
+                }
+
+                undoTensaMove(move, undo);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestMove = move;
+                }
+            }
+        } finally {
+            searchUseLastMove = false;
+        }
+        return bestMove;
+    }
+
     private void makeTensaMove() {
         makeTensaMoveForColor(aiPlaysWhite);
     }
 
-    private int minimax(int depth, int alpha, int beta, boolean isMaximizing, boolean mySideIsWhite) {
-        if (System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+    // ============================================================
+    // HIKARU NAKAMURA (Stockfish)
+    // ============================================================
+
+    private void makeStockfishMove() {
+        if (stockfishShutdown) return;
+
+        final int generation = ++stockfishGeneration;
+        final boolean botIsWhite = aiPlaysWhite;
+        final String fen = buildFen();
+
+        if (fen == null) {
+            makeTensaMoveForColor(botIsWhite);
+            return;
+        }
+
+        tvStatus.setText(stockfishEngine == null
+                ? "Hikaru Nakamura загружается..."
+                : "Hikaru Nakamura думает...");
+
+        ensureStockfishExecutor().execute(() -> {
+            String bestMove = null;
+            try {
+                StockfishUciEngine engine = ensureStockfishEngine();
+                if (engine != null && generation == stockfishGeneration) {
+                    bestMove = engine.getBestMove(
+                            fen, STOCKFISH_MOVETIME_MS, STOCKFISH_TIMEOUT_MS);
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Stockfish move failed", t);
+            }
+
+            final String move = bestMove;
+            runOnUiThread(() -> {
+                if (generation != stockfishGeneration) return;
+                if (gameOver || whiteTurn != botIsWhite || aiLevel != AI_STOCKFISH) return;
+
+                if (move == null || !applyUciMove(move)) {
+                    Log.w(TAG, "Stockfish fallback to Tensa, move=" + move);
+                    makeTensaMoveForColor(aiPlaysWhite);
+                }
+            });
+        });
+    }
+
+    private ExecutorService ensureStockfishExecutor() {
+        if (stockfishExecutor == null || stockfishExecutor.isShutdown()) {
+            stockfishExecutor = Executors.newSingleThreadExecutor(r -> {
+                Thread thread = new Thread(r, "HikaruNakamura");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        return stockfishExecutor;
+    }
+
+    private StockfishUciEngine ensureStockfishEngine() {
+        synchronized (stockfishLock) {
+            if (stockfishEngine != null && stockfishEngine.isAlive()) {
+                return stockfishEngine;
+            }
+            closeStockfishLocked();
+
+            if (stockfishShutdown || stockfishInitFailed) return null;
+        }
+
+        String binary = getApplicationInfo().nativeLibraryDir
+                + "/libstockfish_bin.so";
+        if (!new File(binary).isFile()) {
+            Log.e(TAG, "Stockfish binary missing: " + binary);
+            stockfishInitFailed = true;
+            return null;
+        }
+
+        // Copying the ~98 MB NNUE file can take a few seconds. Do it outside
+        // the lock so onDestroy() never blocks the UI thread.
+        String netPath = prepareStockfishNet(STOCKFISH_NET);
+        if (netPath == null) {
+            Log.e(TAG, "Stockfish NNUE is missing");
+            stockfishInitFailed = true;
+            return null;
+        }
+        if (stockfishShutdown || Thread.currentThread().isInterrupted()) {
+            return null;
+        }
+
+        StockfishUciEngine engine = new StockfishUciEngine(binary, getFilesDir());
+        if (engine.start(netPath, STOCKFISH_ELO)) {
+            synchronized (stockfishLock) {
+                if (stockfishShutdown) {
+                    engine.close();
+                    return null;
+                }
+                stockfishEngine = engine;
+            }
+            Log.i(TAG, "Hikaru Nakamura ready: " + STOCKFISH_NET);
+            return engine;
+        }
+
+        engine.close();
+        Log.e(TAG, "Stockfish could not start with the bundled NNUE");
+        stockfishInitFailed = true;
+        return null;
+    }
+
+    private String prepareStockfishNet(String assetName) {
+        File output = new File(getFilesDir(), assetName);
+        if (output.isFile() && output.length() == STOCKFISH_NET_SIZE) {
+            return output.getAbsolutePath();
+        }
+        if (output.exists()) {
+            output.delete();
+        }
+
+        File temp = new File(getFilesDir(), assetName + ".tmp");
+        try (InputStream in = getAssets().open(assetName);
+             FileOutputStream out = new FileOutputStream(temp)) {
+            byte[] buffer = new byte[256 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Cannot copy NNUE asset " + assetName, t);
+            temp.delete();
+            return null;
+        }
+
+        if (output.exists() && !output.delete()) {
+            temp.delete();
+            return null;
+        }
+        if (!temp.renameTo(output)) {
+            temp.delete();
+            return null;
+        }
+        return output.getAbsolutePath();
+    }
+
+    private String buildFen() {
+        StringBuilder fen = new StringBuilder();
+
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            int empty = 0;
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                char piece = board[row][col];
+                if (piece == '.') {
+                    empty++;
+                } else {
+                    if (empty > 0) {
+                        fen.append(empty);
+                        empty = 0;
+                    }
+                    fen.append(piece);
+                }
+            }
+            if (empty > 0) fen.append(empty);
+            if (row < BOARD_SIZE - 1) fen.append('/');
+        }
+
+        fen.append(' ').append(whiteTurn ? 'w' : 'b').append(' ');
+
+        StringBuilder castling = new StringBuilder();
+        if (!whiteKingMoved && board[7][4] == 'K') {
+            if (!whiteRookRightMoved && board[7][7] == 'R') castling.append('K');
+            if (!whiteRookLeftMoved && board[7][0] == 'R') castling.append('Q');
+        }
+        if (!blackKingMoved && board[0][4] == 'k') {
+            if (!blackRookRightMoved && board[0][7] == 'r') castling.append('k');
+            if (!blackRookLeftMoved && board[0][0] == 'r') castling.append('q');
+        }
+        fen.append(castling.length() == 0 ? "-" : castling).append(' ');
+
+        String enPassant = "-";
+        if (lastMoveFromRow != -1 && lastMoveToRow >= 0 && lastMoveToRow < BOARD_SIZE) {
+            char moved = board[lastMoveToRow][lastMoveToCol];
+            if (Character.toLowerCase(moved) == 'p'
+                    && Math.abs(lastMoveToRow - lastMoveFromRow) == 2) {
+                int targetRow = (lastMoveFromRow + lastMoveToRow) / 2;
+                enPassant = "" + (char) ('a' + lastMoveToCol) + (8 - targetRow);
+            }
+        }
+        fen.append(enPassant).append(' ');
+        fen.append(halfMovesSinceCaptureOrPawn).append(' ');
+        fen.append(moveNumber / 2 + 1);
+
+        return fen.toString();
+    }
+
+    private boolean applyUciMove(String uci) {
+        if (uci == null || uci.length() < 4) return false;
+
+        try {
+            int fromCol = uci.charAt(0) - 'a';
+            int fromRow = 8 - (uci.charAt(1) - '0');
+            int toCol = uci.charAt(2) - 'a';
+            int toRow = 8 - (uci.charAt(3) - '0');
+
+            if (fromRow < 0 || fromRow >= BOARD_SIZE
+                    || fromCol < 0 || fromCol >= BOARD_SIZE
+                    || toRow < 0 || toRow >= BOARD_SIZE
+                    || toCol < 0 || toCol >= BOARD_SIZE) {
+                return false;
+            }
+
+            char piece = board[fromRow][fromCol];
+            if (piece == '.') return false;
+            if (Character.isUpperCase(piece) != aiPlaysWhite) return false;
+
+            boolean basic = canMove(fromRow, fromCol, toRow, toCol)
+                    || isEnPassantCapture(fromRow, fromCol, toRow, toCol, piece)
+                    || isCastling(fromRow, fromCol, toRow, toCol, piece);
+
+            if (!basic || !isMoveLegal(fromRow, fromCol, toRow, toCol)) {
+                return false;
+            }
+
+            // movePiece auto-promotes bot pawns to a queen. That is fine for
+            // normal play and keeps the history/notation consistent.
+            movePiece(fromRow, fromCol, toRow, toCol);
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "Bad Stockfish move: " + uci, t);
+            return false;
+        }
+    }
+
+    private void cancelStockfishSearch() {
+        stockfishGeneration++;
+        StockfishUciEngine engine;
+        synchronized (stockfishLock) {
+            engine = stockfishEngine;
+        }
+        if (engine != null) {
+            engine.stopSearch();
+        }
+    }
+
+    private void closeStockfishLocked() {
+        if (stockfishEngine != null) {
+            stockfishEngine.close();
+            stockfishEngine = null;
+        }
+    }
+
+    private void shutdownStockfish() {
+        stockfishShutdown = true;
+        stockfishGeneration++;
+
+        final StockfishUciEngine engine;
+        synchronized (stockfishLock) {
+            engine = stockfishEngine;
+            stockfishEngine = null;
+        }
+
+        if (engine != null) {
+            Thread closeThread = new Thread(engine::close, "StockfishShutdown");
+            closeThread.setDaemon(true);
+            closeThread.start();
+        }
+
+        if (stockfishExecutor != null) {
+            stockfishExecutor.shutdownNow();
+            stockfishExecutor = null;
+        }
+    }
+
+    private int tensaSearch(int depth, int alpha, int beta, boolean sideIsWhite, int ply) {
+        if (tensaTimeExpired) return 0;
+        if ((++tensaNodes & 1023) == 0
+                && System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
             tensaTimeExpired = true;
-            return mySideIsWhite ? evaluateForWhite() : -evaluateForWhite();
+            return 0;
         }
 
-        if (depth == 0) return mySideIsWhite ? evaluateForWhite() : -evaluateForWhite();
+        if (depth <= 0) {
+            return tensaQuiescence(alpha, beta, sideIsWhite, ply, 0);
+        }
 
-        boolean currentTurnIsWhite = isMaximizing ? mySideIsWhite : !mySideIsWhite;
-        List<int[]> moves = getAllLegalMoves(currentTurnIsWhite);
-
+        List<int[]> moves = getAllLegalMoves(sideIsWhite);
         if (moves.isEmpty()) {
-            if (isKingInCheck(currentTurnIsWhite)) {
-                if (currentTurnIsWhite == mySideIsWhite) return -100000 + (3 - depth);
-                else return 100000 - (3 - depth);
-            }
-            if (mySideIsWhite) return -500;
-            else return 500;
+            if (isKingInCheck(sideIsWhite)) return -MATE_SCORE + ply;
+            return 0;
         }
 
-        if (isMaximizing) {
-            int maxScore = Integer.MIN_VALUE;
-            for (int[] move : moves) {
-                if (tensaTimeExpired) break;
+        orderTensaMoves(moves);
 
-                char movingPiece = board[move[0]][move[1]];
-                char captured = board[move[2]][move[3]];
-                boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
-                char enPassantCaptured = '.';
-                if (isEnPassant) {
-                    enPassantCaptured = board[move[0]][move[3]];
-                    board[move[0]][move[3]] = '.';
-                }
-                board[move[2]][move[3]] = movingPiece;
-                board[move[0]][move[1]] = '.';
-                int score = minimax(depth - 1, alpha, beta, false, mySideIsWhite);
-                board[move[0]][move[1]] = movingPiece;
-                board[move[2]][move[3]] = captured;
-                if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
-                if (score > maxScore) maxScore = score;
-                if (maxScore > alpha) alpha = maxScore;
-                if (beta <= alpha) break;
+        int bestScore = -INF_SCORE;
+        for (int[] move : moves) {
+            MoveUndo undo = applyTensaMove(move);
+            int score = -tensaSearch(depth - 1, -beta, -alpha, !sideIsWhite, ply + 1);
+            undoTensaMove(move, undo);
+
+            if (tensaTimeExpired) return 0;
+            if (score > bestScore) bestScore = score;
+            if (bestScore > alpha) alpha = bestScore;
+            if (alpha >= beta) break;
+        }
+        return bestScore;
+    }
+
+    // Продолжает считать только взятия/превращения, пока позиция не успокоится.
+    // Именно это не даёт боту "съесть" фигуру и не увидеть ответное взятие.
+    private int tensaQuiescence(int alpha, int beta, boolean sideIsWhite, int ply, int qdepth) {
+        if (tensaTimeExpired) return 0;
+        if ((++tensaNodes & 1023) == 0
+                && System.currentTimeMillis() - tensaStartTime > TENSA_TIME_LIMIT_MS) {
+            tensaTimeExpired = true;
+            return 0;
+        }
+
+        boolean inCheck = isKingInCheck(sideIsWhite);
+        int standPat = inCheck ? -INF_SCORE : evaluateForColor(sideIsWhite);
+
+        if (!inCheck) {
+            if (standPat >= beta) return beta;
+            if (standPat > alpha) alpha = standPat;
+        }
+
+        if (qdepth >= TENSA_MAX_QUIESCENCE_DEPTH) {
+            return evaluateForColor(sideIsWhite);
+        }
+
+        List<int[]> allMoves = getAllLegalMoves(sideIsWhite);
+        if (allMoves.isEmpty()) {
+            if (inCheck) return -MATE_SCORE + ply;
+            return 0;
+        }
+
+        List<int[]> tactical = new ArrayList<>();
+        for (int[] move : allMoves) {
+            char movingPiece = board[move[0]][move[1]];
+            char target = board[move[2]][move[3]];
+            boolean isEp = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
+            boolean promotion = Character.toLowerCase(movingPiece) == 'p'
+                    && (move[2] == 0 || move[2] == 7);
+            if (inCheck || target != '.' || isEp || promotion) {
+                tactical.add(move);
             }
-            return maxScore;
+        }
+
+        if (tactical.isEmpty()) return standPat;
+
+        orderTensaMoves(tactical);
+
+        int bestScore = inCheck ? -INF_SCORE : standPat;
+        for (int[] move : tactical) {
+            MoveUndo undo = applyTensaMove(move);
+            int score = -tensaQuiescence(-beta, -alpha, !sideIsWhite, ply + 1, qdepth + 1);
+            undoTensaMove(move, undo);
+
+            if (tensaTimeExpired) return 0;
+            if (score > bestScore) bestScore = score;
+            if (bestScore > alpha) alpha = bestScore;
+            if (alpha >= beta) break;
+        }
+        return bestScore;
+    }
+
+    private int evaluateForColor(boolean sideIsWhite) {
+        int whiteScore = evaluateForWhite();
+
+        // Сторона, которая НЕ ходит, не может спасти свои висящие фигуры.
+        // Поэтому в оценку идёт именно её потеря материала.
+        if (sideIsWhite) {
+            whiteScore -= getHangingPenalty(false);
         } else {
-            int minScore = Integer.MAX_VALUE;
-            for (int[] move : moves) {
-                if (tensaTimeExpired) break;
-
-                char movingPiece = board[move[0]][move[1]];
-                char captured = board[move[2]][move[3]];
-                boolean isEnPassant = isEnPassantCapture(move[0], move[1], move[2], move[3], movingPiece);
-                char enPassantCaptured = '.';
-                if (isEnPassant) {
-                    enPassantCaptured = board[move[0]][move[3]];
-                    board[move[0]][move[3]] = '.';
-                }
-                board[move[2]][move[3]] = movingPiece;
-                board[move[0]][move[1]] = '.';
-                int score = minimax(depth - 1, alpha, beta, true, mySideIsWhite);
-                board[move[0]][move[1]] = movingPiece;
-                board[move[2]][move[3]] = captured;
-                if (isEnPassant) board[move[0]][move[3]] = enPassantCaptured;
-                if (score < minScore) minScore = score;
-                if (minScore < beta) beta = minScore;
-                if (beta <= alpha) break;
-            }
-            return minScore;
+            whiteScore += getHangingPenalty(true);
         }
+
+        return sideIsWhite ? whiteScore : -whiteScore;
     }
 
     private int evaluateForWhite() {
@@ -2714,18 +3300,11 @@ public class MainActivity extends AppCompatActivity {
             for (int col = 0; col < BOARD_SIZE; col++) {
                 char piece = board[row][col];
                 if (piece == '.') continue;
-                int value = getPieceValue(piece);
-                int posBonus = getPositionBonus(piece, row, col);
-                if (Character.isUpperCase(piece)) score += value + posBonus;
-                else score -= value + posBonus;
+                int value = getPieceValue(piece) + getPositionBonus(piece, row, col);
+                if (Character.isUpperCase(piece)) score += value;
+                else score -= value;
             }
         }
-        //score += getHangingPiecesPenalty(true);
-        //score -= getHangingPiecesPenalty(false);
-
-        int whiteMobility = getAllLegalMoves(true).size();
-        int blackMobility = getAllLegalMoves(false).size();
-        score += (whiteMobility - blackMobility);
 
         int[] whiteKingPos = findKing(true);
         if (whiteKingPos != null && whiteKingPos[0] == 7
@@ -2733,22 +3312,28 @@ public class MainActivity extends AppCompatActivity {
         int[] blackKingPos = findKing(false);
         if (blackKingPos != null && blackKingPos[0] == 0
                 && (blackKingPos[1] == 6 || blackKingPos[1] == 2)) score -= 50;
+
         return score;
     }
 
-    // Проверяет, какие фигуры находятся под ударом
-    private int getHangingPiecesPenalty(boolean isWhiteSide) {
+    // Оценка висящих фигур. Возвращает отрицательное число (потерю) для указанной стороны.
+    private int getHangingPenalty(boolean isWhiteSide) {
         int penalty = 0;
         for (int r = 0; r < BOARD_SIZE; r++) {
             for (int c = 0; c < BOARD_SIZE; c++) {
                 char piece = board[r][c];
-                if (piece == '.') continue;
-                boolean pieceIsWhite = Character.isUpperCase(piece);
-                if (pieceIsWhite != isWhiteSide) continue;
+                if (piece == '.' || Character.toLowerCase(piece) == 'k') continue;
+                if (Character.isUpperCase(piece) != isWhiteSide) continue;
 
-                if (isSquareAttacked(r, c, !isWhiteSide)) {
-                    int value = getPieceValue(piece);
-                    penalty -= value;
+                int value = getPieceValue(piece);
+                if (value < 30) continue; // пешки слишком шумные, их считает обычная оценка
+
+                if (!isSquareAttacked(r, c, !isWhiteSide)) continue;
+
+                if (!isSquareAttacked(r, c, isWhiteSide)) {
+                    penalty -= value;       // фигура не защищена
+                } else {
+                    penalty -= value / 8;   // защищена, но под боем
                 }
             }
         }

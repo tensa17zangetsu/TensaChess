@@ -68,7 +68,8 @@ public class MenuActivity extends AppCompatActivity {
                 "Муслим (250)",
                 "Марат (1300)",
                 "Саид (1800)",
-                "Tensa (2500)"
+                "Tensa (2500)",
+                "Hikaru Nakamura (2850)"
         };
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this,
