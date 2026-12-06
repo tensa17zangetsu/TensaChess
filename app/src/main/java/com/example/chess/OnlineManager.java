@@ -28,6 +28,19 @@ public class OnlineManager {
         void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol);
         void onOpponentDisconnected();
         void onError(String message);
+
+        // Optional lobby events. A server can implement them later; if it
+        // never sends them, the client still works with the basic flow.
+        default void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol,
+                                    String promotion) {
+            onOpponentMove(fromRow, fromCol, toRow, toCol);
+        }
+        default void onRoomCreated(String roomCode) {}
+        default void onWaitingForOpponent() {}
+        default void onResigned() {}
+        default void onConnected() {}
+        default void onDisconnected() {}
+        default void onSearchCancelled() {}
     }
 
     private OnlineManager() {}
@@ -40,15 +53,37 @@ public class OnlineManager {
     }
 
     public void setServerUrl(String url) {
-        SERVER_URL = url;
+        if (url == null) return;
+        url = url.trim();
+        if (url.isEmpty()) return;
+        if (!url.equals(SERVER_URL)) {
+            disconnect();
+            SERVER_URL = url;
+        }
     }
 
     public void setGameListener(OnlineGameListener listener) {
         this.gameListener = listener;
     }
 
+    public void removeGameListener(OnlineGameListener listener) {
+        if (this.gameListener == listener) {
+            this.gameListener = null;
+        }
+    }
+
+    public boolean isConnected() {
+        return socket != null && socket.connected();
+    }
+
     public void connect() {
         if (socket != null && socket.connected()) return;
+
+        if (socket != null) {
+            socket.off();
+            socket.disconnect();
+            socket = null;
+        }
 
         try {
             IO.Options options = new IO.Options();
@@ -57,8 +92,14 @@ public class OnlineManager {
 
             socket = IO.socket(SERVER_URL, options);
 
-            socket.on(Socket.EVENT_CONNECT, args -> Log.i(TAG, "Connected to server"));
-            socket.on(Socket.EVENT_DISCONNECT, args -> Log.w(TAG, "Disconnected from server"));
+            socket.on(Socket.EVENT_CONNECT, args -> {
+                Log.i(TAG, "Connected to server");
+                if (gameListener != null) gameListener.onConnected();
+            });
+            socket.on(Socket.EVENT_DISCONNECT, args -> {
+                Log.w(TAG, "Disconnected from server");
+                if (gameListener != null) gameListener.onDisconnected();
+            });
             socket.on(Socket.EVENT_CONNECT_ERROR, args -> {
                 Log.e(TAG, "Connection error");
                 if (gameListener != null) {
@@ -70,13 +111,13 @@ public class OnlineManager {
                 if (args.length > 0 && args[0] instanceof JSONObject) {
                     JSONObject obj = (JSONObject) args[0];
                     try {
-                        currentRoomId = obj.getString("roomId");
-                        myColor = obj.getString("color");
+                        currentRoomId = obj.optString("roomId", obj.optString("roomCode", ""));
+                        myColor = normalizeColor(obj.optString("color", "white"));
                         Log.i(TAG, "Game started! Room: " + currentRoomId + ", Color: " + myColor);
                         if (gameListener != null) {
                             gameListener.onGameStart(currentRoomId, myColor);
                         }
-                    } catch (JSONException e) {
+                    } catch (Exception e) {
                         Log.e(TAG, "JSON error on game_start", e);
                     }
                 }
@@ -90,9 +131,10 @@ public class OnlineManager {
                         int fromCol = obj.getInt("fromCol");
                         int toRow = obj.getInt("toRow");
                         int toCol = obj.getInt("toCol");
+                        String promotion = obj.optString("promotion", null);
                         Log.i(TAG, "Opponent moved: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
                         if (gameListener != null) {
-                            gameListener.onOpponentMove(fromRow, fromCol, toRow, toCol);
+                            gameListener.onOpponentMove(fromRow, fromCol, toRow, toCol, promotion);
                         }
                     } catch (JSONException e) {
                         Log.e(TAG, "JSON error on opponent_move", e);
@@ -105,6 +147,29 @@ public class OnlineManager {
                 if (gameListener != null) {
                     gameListener.onOpponentDisconnected();
                 }
+            });
+
+            socket.on("room_created", args -> {
+                if (args.length > 0) {
+                    String code = "";
+                    if (args[0] instanceof JSONObject) {
+                        JSONObject obj = (JSONObject) args[0];
+                        code = obj.optString("roomCode", obj.optString("roomId", ""));
+                    } else if (args[0] != null) {
+                        code = String.valueOf(args[0]);
+                    }
+                    currentRoomId = code;
+                    Log.i(TAG, "Room created: " + code);
+                    if (gameListener != null) gameListener.onRoomCreated(code);
+                }
+            });
+
+            socket.on("waiting", args -> {
+                if (gameListener != null) gameListener.onWaitingForOpponent();
+            });
+
+            socket.on("resigned", args -> {
+                if (gameListener != null) gameListener.onResigned();
             });
 
             socket.connect();
@@ -141,6 +206,10 @@ public class OnlineManager {
     }
 
     public void sendMove(int fromRow, int fromCol, int toRow, int toCol) {
+        sendMove(fromRow, fromCol, toRow, toCol, null);
+    }
+
+    public void sendMove(int fromRow, int fromCol, int toRow, int toCol, String promotion) {
         if (socket != null && currentRoomId != null) {
             try {
                 JSONObject obj = new JSONObject();
@@ -149,11 +218,47 @@ public class OnlineManager {
                 obj.put("fromCol", fromCol);
                 obj.put("toRow", toRow);
                 obj.put("toCol", toCol);
+                if (promotion != null && !promotion.isEmpty()) {
+                    obj.put("promotion", promotion.toLowerCase());
+                }
                 socket.emit("make_move", obj);
             } catch (JSONException e) {
                 Log.e(TAG, "Error sending move", e);
             }
         }
+    }
+
+    public void cancelSearch() {
+        if (socket != null) {
+            socket.emit("cancel_search");
+        }
+        disconnect();
+        if (gameListener != null) gameListener.onSearchCancelled();
+    }
+
+    public void resign() {
+        if (socket != null && currentRoomId != null) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("roomId", currentRoomId);
+                socket.emit("resign", obj);
+            } catch (JSONException e) {
+                Log.e(TAG, "Error sending resign", e);
+            }
+        }
+    }
+
+    public void leaveRoom() {
+        if (socket != null && currentRoomId != null) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("roomId", currentRoomId);
+                socket.emit("leave_room", obj);
+            } catch (JSONException e) {
+                Log.e(TAG, "Error leaving room", e);
+            }
+        }
+        disconnect();
     }
 
     public void disconnect() {
@@ -164,6 +269,14 @@ public class OnlineManager {
         }
         currentRoomId = null;
         myColor = null;
+    }
+
+    private String normalizeColor(String color) {
+        if (color == null) return "white";
+        String c = color.trim().toLowerCase();
+        if (c.startsWith("w")) return "white";
+        if (c.startsWith("b")) return "black";
+        return "white";
     }
 
     public String getCurrentRoomId() {

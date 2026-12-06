@@ -34,6 +34,17 @@
             android:layout_marginTop="4dp"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/tvOnlineBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🌐 Онлайн"
+            android:textColor="#64B5F6"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginTop="4dp"
+            android:visibility="gone" />
+
         <!-- Стильная плашка статуса -->
         <TextView
             android:id="@+id/tvStatus"

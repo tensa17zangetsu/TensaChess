@@ -106,7 +106,7 @@ public class MenuActivity extends AppCompatActivity {
         btnStartGame.setOnClickListener(v -> startGame());
         btnWifiGame.setOnClickListener(v -> startWifiActivity());
         btnBluetoothGame.setOnClickListener(v -> startBluetoothActivity());
-        btnOnlineGame.setOnClickListener(v -> showOnlineDialog());
+        btnOnlineGame.setOnClickListener(v -> startOnlineActivity());
         btnTrainTensa.setOnClickListener(v -> showTrainingDialog());
         btnResetTensaMemory.setOnClickListener(v -> showResetTensaMemoryDialog());
         btnServerSettings.setOnClickListener(v -> showServerSettingsDialog());
@@ -119,6 +119,11 @@ public class MenuActivity extends AppCompatActivity {
 
     private void startBluetoothActivity() {
         Intent intent = new Intent(this, BluetoothActivity.class);
+        startActivity(intent);
+    }
+
+    private void startOnlineActivity() {
+        Intent intent = new Intent(this, OnlineActivity.class);
         startActivity(intent);
     }
 
@@ -181,94 +186,6 @@ public class MenuActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_ATOMIC_MODE, atomicMode);
         intent.putExtra(EXTRA_FOG_MODE, fogMode);
         startActivity(intent);
-    }
-
-    private void showOnlineDialog() {
-        final String[] options = {
-                "Быстрый поиск игры",
-                "Создать комнату (код)",
-                "Войти в комнату по коду"
-        };
-
-        new AlertDialog.Builder(this)
-                .setTitle("Игра Онлайн 🌐")
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
-                        startOnlineMatch("quick", null);
-                    } else if (which == 1) {
-                        startOnlineMatch("create", null);
-                    } else if (which == 2) {
-                        showJoinRoomDialog();
-                    }
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    private void showJoinRoomDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("Введите код комнаты");
-
-        new AlertDialog.Builder(this)
-                .setTitle("Войти по коду")
-                .setView(input)
-                .setPositiveButton("Войти", (dialog, which) -> {
-                    String code = input.getText().toString().trim();
-                    if (!code.isEmpty()) {
-                        startOnlineMatch("join", code);
-                    }
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    private void startOnlineMatch(String action, String roomCode) {
-        getSharedPreferences("chess_save", MODE_PRIVATE)
-                .edit().clear().apply();
-
-        AlertDialog waitingDialog = new AlertDialog.Builder(this)
-                .setTitle("Онлайн подключение")
-                .setMessage("Подключение к серверу...")
-                .setCancelable(false)
-                .setNegativeButton("Отмена", (dialog, which) -> OnlineManager.getInstance().disconnect())
-                .create();
-
-        waitingDialog.show();
-
-        OnlineManager.getInstance().setGameListener(new OnlineManager.OnlineGameListener() {
-            @Override
-            public void onGameStart(String roomId, String playerColor) {
-                runOnUiThread(() -> {
-                    waitingDialog.dismiss();
-                    Intent intent = new Intent(MenuActivity.this, MainActivity.class);
-                    intent.putExtra(EXTRA_MODE, "online");
-                    intent.putExtra(EXTRA_PLAYER_COLOR, playerColor);
-                    startActivity(intent);
-                });
-            }
-
-            @Override
-            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol) {}
-
-            @Override
-            public void onOpponentDisconnected() {}
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> {
-                    waitingDialog.dismiss();
-                    Toast.makeText(MenuActivity.this, message, Toast.LENGTH_LONG).show();
-                });
-            }
-        });
-
-        if ("quick".equals(action)) {
-            OnlineManager.getInstance().quickMatch();
-        } else if ("create".equals(action)) {
-            OnlineManager.getInstance().createRoom();
-        } else if ("join".equals(action)) {
-            OnlineManager.getInstance().joinRoom(roomCode);
-        }
     }
 
     private void showServerSettingsDialog() {

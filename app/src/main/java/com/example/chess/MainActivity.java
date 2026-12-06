@@ -44,6 +44,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG = "TENSA_DEBUG";
     private static final String ACH_TAG = "ACHIEVEMENT_DEBUG";
 
+    public static final String MODE_ONLINE = "online";
+    public static final String EXTRA_ONLINE_DEMO = "onlineDemo";
+
     private GridLayout chessBoard;
     private TextView tvStatus;
     private TextView tvCapturedWhite;
@@ -72,6 +75,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean isReceivingBluetoothMove = false;
     private boolean wifiMode = false;
     private boolean isReceivingWifiMove = false;
+    private boolean onlineMode = false;
+    private boolean onlineDemo = false;
+    private boolean isReceivingOnlineMove = false;
+    private OnlineManager.OnlineGameListener onlineListener;
+    private TextView tvOnlineBadge;
     private String playerColor = "white";
 
     // Состояние сетевой "Новой игры"
@@ -247,6 +255,7 @@ public class MainActivity extends AppCompatActivity {
         btnHint = findViewById(R.id.btnHint);
         tvAtomicBadge = findViewById(R.id.tvAtomicBadge);
         tvFogBadge = findViewById(R.id.tvFogBadge);
+        tvOnlineBadge = findViewById(R.id.tvOnlineBadge);
 
         btnNewGame.setOnClickListener(v -> startNewGame());
         btnFlipBoard.setOnClickListener(v -> flipBoard());
@@ -264,6 +273,22 @@ public class MainActivity extends AppCompatActivity {
         if (fogMode && tvFogBadge != null) {
             tvFogBadge.setVisibility(View.VISIBLE);
         }
+        if (onlineMode && tvOnlineBadge != null) {
+            boolean onlineWhite = !"black".equals(playerColor);
+            tvOnlineBadge.setText(onlineDemo
+                    ? "🌐 Демо онлайн • вы: " + (onlineWhite ? "белые" : "чёрные")
+                    : "🌐 Онлайн • вы: " + (onlineWhite ? "белые" : "чёрные"));
+            tvOnlineBadge.setVisibility(View.VISIBLE);
+            if (tvBotPhrase != null) {
+                if (onlineDemo) {
+                    tvBotPhrase.setText("Демо-партия без сервера • оба игрока ходят с этого устройства");
+                } else {
+                    tvBotPhrase.setText("Вы: " + (onlineWhite ? "белые" : "чёрные")
+                            + "  •  Соперник: " + (onlineWhite ? "чёрные" : "белые")
+                            + "  •  сетевая партия");
+                }
+            }
+        }
         loadTensaMemory();
         loadOpeningBook();
 
@@ -274,8 +299,18 @@ public class MainActivity extends AppCompatActivity {
             if (btnNext != null) { btnNext.setEnabled(false); btnNext.setAlpha(0.4f); }
         }
 
+        if (onlineMode) {
+            clearSavedGame();
+            if (btnUndo != null) { btnUndo.setEnabled(false); btnUndo.setAlpha(0.4f); }
+            if (btnPrev != null) { btnPrev.setEnabled(false); btnPrev.setAlpha(0.4f); }
+            if (btnNext != null) { btnNext.setEnabled(false); btnNext.setAlpha(0.4f); }
+            if (btnNewGame != null && !onlineDemo) {
+                btnNewGame.setText("Сдаться");
+            }
+        }
+
         boolean loaded = false;
-        if (!trainingMode && !bluetoothMode && !wifiMode && hasSavedGame()) {
+        if (!trainingMode && !bluetoothMode && !wifiMode && !onlineMode && hasSavedGame()) {
             loaded = loadGameState();
         }
 
@@ -289,6 +324,9 @@ public class MainActivity extends AppCompatActivity {
         updateNotationDisplay();
         checkGameEnd();
         updateHintButtonVisibility();
+        if (onlineMode && !onlineDemo) {
+            setupOnlineListener();
+        }
 
         if (timerEnabled) {
             layoutTimer.setVisibility(View.VISIBLE);
@@ -300,7 +338,7 @@ public class MainActivity extends AppCompatActivity {
             layoutTimer.setVisibility(View.GONE);
         }
 
-        if (!trainingMode) {
+        if (!trainingMode && !onlineMode) {
             if (hiddenAchievementTimer != null) {
                 hiddenAchievementTimer.cancel();
             }
@@ -354,6 +392,13 @@ public class MainActivity extends AppCompatActivity {
         phraseHandler.removeCallbacksAndMessages(null);
         cancelHint();
         shutdownStockfish();
+        if (onlineListener != null) {
+            OnlineManager.getInstance().removeGameListener(onlineListener);
+            onlineListener = null;
+        }
+        if (onlineMode && !onlineDemo && isFinishing()) {
+            OnlineManager.getInstance().disconnect();
+        }
     }
 
     private void readSettingsFromMenu() {
@@ -385,6 +430,8 @@ public class MainActivity extends AppCompatActivity {
         atomicMode = intent.getBooleanExtra(MenuActivity.EXTRA_ATOMIC_MODE, false);
         bluetoothMode = intent.getBooleanExtra(MenuActivity.EXTRA_BLUETOOTH_MODE, false);
         wifiMode = intent.getBooleanExtra(MenuActivity.EXTRA_WIFI_MODE, false);
+        onlineMode = MODE_ONLINE.equals(mode);
+        onlineDemo = onlineMode && intent.getBooleanExtra(EXTRA_ONLINE_DEMO, false);
         if (!bluetoothMode && "bluetooth".equals(mode)) {
             bluetoothMode = true;
         }
@@ -400,6 +447,9 @@ public class MainActivity extends AppCompatActivity {
             aiLevel = 0;
             aiPlaysWhite = false;
             setupBluetoothListener();
+        } else if (onlineMode) {
+            aiLevel = 0;
+            aiPlaysWhite = false;
         } else if (atomicMode) {
             aiLevel = 0;
             aiPlaysWhite = false;
@@ -512,7 +562,108 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void setupOnlineListener() {
+        onlineListener = new OnlineManager.OnlineGameListener() {
+            @Override
+            public void onGameStart(String roomId, String playerColor) {
+                // We are already in the game screen.
+            }
+
+            @Override
+            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol) {
+                applyOnlineMove(fromRow, fromCol, toRow, toCol, null);
+            }
+
+            @Override
+            public void onOpponentMove(int fromRow, int fromCol, int toRow, int toCol,
+                                       String promotion) {
+                applyOnlineMove(fromRow, fromCol, toRow, toCol, promotion);
+            }
+
+            @Override
+            public void onOpponentDisconnected() {
+                runOnUiThread(() -> {
+                    if (gameOver) return;
+                    gameOver = true;
+                    stopTimer();
+                    tvStatus.setText("Соперник отключился");
+                    Toast.makeText(MainActivity.this,
+                            "Соперник отключился от сервера", Toast.LENGTH_LONG).show();
+                });
+            }
+
+            @Override
+            public void onResigned() {
+                runOnUiThread(() -> {
+                    if (gameOver) return;
+                    gameOver = true;
+                    stopTimer();
+                    tvStatus.setText("Соперник сдался — победа!");
+                    Toast.makeText(MainActivity.this,
+                            "Соперник сдался. Вы победили!", Toast.LENGTH_LONG).show();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                        message == null ? "Ошибка онлайн-партии" : message,
+                        Toast.LENGTH_LONG).show());
+            }
+
+            @Override
+            public void onDisconnected() {
+                runOnUiThread(() -> {
+                    if (!gameOver) {
+                        tvStatus.setText("Соединение с сервером потеряно");
+                    }
+                });
+            }
+        };
+        OnlineManager.getInstance().setGameListener(onlineListener);
+    }
+
+    private void applyOnlineMove(int fromRow, int fromCol, int toRow, int toCol,
+                                 String promotion) {
+        runOnUiThread(() -> {
+            if (gameOver) return;
+            Log.d(TAG, "Online opponent move received: " + fromRow + "," + fromCol
+                    + " -> " + toRow + "," + toCol);
+            isReceivingOnlineMove = true;
+            movePiece(fromRow, fromCol, toRow, toCol);
+
+            if (promotion != null && !promotion.isEmpty()) {
+                char promo = promotion.charAt(0);
+                if (Character.isUpperCase(board[toRow][toCol])) {
+                    board[toRow][toCol] = Character.toUpperCase(promo);
+                } else {
+                    board[toRow][toCol] = Character.toLowerCase(promo);
+                }
+            }
+
+            renderBoard();
+            applyLastMoveHighlight();
+            isReceivingOnlineMove = false;
+        });
+    }
+
     private void backToMenu() {
+        if (onlineMode && !onlineDemo && !gameOver) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Выйти из онлайн-партии?")
+                    .setMessage("Текущая партия будет прервана, а выход засчитан как поражение.")
+                    .setPositiveButton("Выйти", (dialog, which) -> {
+                        OnlineManager.getInstance().leaveRoom();
+                        performBackToMenu();
+                    })
+                    .setNegativeButton("Остаться", null)
+                    .show();
+            return;
+        }
+        performBackToMenu();
+    }
+
+    private void performBackToMenu() {
         cancelHint();
         cancelStockfishSearch();
         stopTimer();
@@ -520,10 +671,22 @@ public class MainActivity extends AppCompatActivity {
             hiddenAchievementTimer.cancel();
             hiddenAchievementTimer = null;
         }
+        if (onlineMode && !onlineDemo) {
+            OnlineManager.getInstance().leaveRoom();
+        }
         Intent intent = new Intent(this, MenuActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(intent);
         finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (onlineMode && !onlineDemo) {
+            backToMenu();
+            return;
+        }
+        super.onBackPressed();
     }
 
     // ============================================================
@@ -681,7 +844,7 @@ public class MainActivity extends AppCompatActivity {
     // ============================================================
 
     private void saveGameState() {
-        if (trainingMode || bluetoothMode || wifiMode) return;
+        if (trainingMode || bluetoothMode || wifiMode || onlineMode) return;
         if (gameOver) {
             getSharedPreferences("chess_save", MODE_PRIVATE).edit().clear().apply();
             return;
@@ -932,7 +1095,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void undoMove() {
-        if (trainingMode) return;
+        if (trainingMode || onlineMode) return;
         if (gameOver) return;
         if (viewIndex != -1) return;
         if (history.size() < 2) return;
@@ -1292,7 +1455,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderBoard() {
         boolean perspectiveIsWhite;
-        if (wifiMode || bluetoothMode) {
+        if (wifiMode || bluetoothMode || onlineMode) {
             // В сетевой игре туман считается от цвета конкретного игрока
             perspectiveIsWhite = !"black".equals(playerColor);
         } else if (aiLevel != 0) {
@@ -1370,6 +1533,11 @@ public class MainActivity extends AppCompatActivity {
         if (wifiMode || bluetoothMode) {
             boolean amIWhite = !"black".equals(playerColor);
             if (whiteTurn != amIWhite) return;
+        }
+
+        if (onlineMode && !onlineDemo) {
+            boolean amIWhite = !"black".equals(playerColor);
+            if (whiteTurn != amIWhite || isReceivingOnlineMove) return;
         }
 
         char piece = board[row][col];
@@ -1469,6 +1637,12 @@ public class MainActivity extends AppCompatActivity {
             Log.d("TENSA_DEBUG", "Sending Wi-Fi move: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
             WifiSocketManager.getInstance().sendMove(fromRow, fromCol, toRow, toCol);
         }
+        boolean isPromotionMove = (movingPiece == 'P' && toRow == 0)
+                || (movingPiece == 'p' && toRow == 7);
+        if (onlineMode && !onlineDemo && !isReceivingOnlineMove && !isPromotionMove) {
+            Log.d(TAG, "Sending online move: " + fromRow + "," + fromCol + " -> " + toRow + "," + toCol);
+            OnlineManager.getInstance().sendMove(fromRow, fromCol, toRow, toCol);
+        }
 
         updateCastlingFlags(fromRow, fromCol);
 
@@ -1512,6 +1686,10 @@ public class MainActivity extends AppCompatActivity {
         if (isWhitePawn || isBlackPawn) {
             boolean botMove;
             if (trainingMode) {
+                botMove = true;
+            } else if (onlineMode && isReceivingOnlineMove) {
+                // A promotion coming from the server must not open a dialog
+                // for the local player.
                 botMove = true;
             } else if (aiLevel == 0) {
                 botMove = false;
@@ -2117,10 +2295,10 @@ public class MainActivity extends AppCompatActivity {
             if (isKingInCheck(currentIsWhite)) {
                 boolean winnerIsWhite = !currentIsWhite;
                 if (winnerIsWhite) {
-                    tvStatus.setText("МАТ! Победили белые");
+                    tvStatus.setText(getMateStatusText(true));
                     whiteWon = true;
                 } else {
-                    tvStatus.setText("МАТ! Победили чёрные");
+                    tvStatus.setText(getMateStatusText(false));
                     whiteLost = true;
                 }
             } else {
@@ -2137,6 +2315,16 @@ public class MainActivity extends AppCompatActivity {
         if (trainingMode) {
             onTrainingGameEnd(false, false);
         }
+    }
+
+    private String getMateStatusText(boolean winnerIsWhite) {
+        if (onlineMode && !onlineDemo) {
+            boolean amIWhite = !"black".equals(playerColor);
+            return winnerIsWhite == amIWhite
+                    ? "МАТ! Вы победили!"
+                    : "МАТ! Вы проиграли";
+        }
+        return winnerIsWhite ? "МАТ! Победили белые" : "МАТ! Победили чёрные";
     }
 
     // ============================================================
@@ -2331,6 +2519,12 @@ public class MainActivity extends AppCompatActivity {
         builder.setItems(names, (dialog, which) -> {
             board[row][col] = pieces[which];
 
+            if (onlineMode && !onlineDemo) {
+                OnlineManager.getInstance().sendMove(
+                        lastMoveFromRow, lastMoveFromCol, row, col,
+                        String.valueOf(pieces[which]));
+            }
+
             if (!trainingMode && !notationList.isEmpty()) {
                 String last = notationList.get(notationList.size() - 1);
                 char newPiece = Character.toUpperCase(pieces[which]);
@@ -2360,16 +2554,29 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateStatus() {
         String advantage = getAdvantageString();
-        if (whiteTurn) tvStatus.setText("Ход белых" + advantage);
-        else tvStatus.setText("Ход чёрных" + advantage);
+        tvStatus.setText(getTurnStatusText(whiteTurn) + advantage);
+    }
+
+    private String getTurnStatusText(boolean currentIsWhite) {
+        if (onlineMode) {
+            String color = currentIsWhite ? "белые" : "чёрные";
+            if (onlineDemo) {
+                return "Демо • ход " + (currentIsWhite ? "белых" : "чёрных");
+            }
+            boolean amIWhite = !"black".equals(playerColor);
+            if (currentIsWhite == amIWhite) {
+                return "Ваш ход (" + color + ")";
+            }
+            return "Ход соперника";
+        }
+        return currentIsWhite ? "Ход белых" : "Ход чёрных";
     }
 
     private void updateStatusWithCheck() {
         boolean currentPlayerIsWhite = whiteTurn;
         String advantage = getAdvantageString();
         if (isKingInCheck(currentPlayerIsWhite)) {
-            if (currentPlayerIsWhite) tvStatus.setText("Ход белых — ШАХ!" + advantage);
-            else tvStatus.setText("Ход чёрных — ШАХ!" + advantage);
+            tvStatus.setText(getTurnStatusText(currentPlayerIsWhite) + " — ШАХ!" + advantage);
         } else {
             updateStatus();
         }
@@ -2429,7 +2636,32 @@ public class MainActivity extends AppCompatActivity {
             requestOnlineNewGame();
             return;
         }
+        if (onlineMode && !onlineDemo) {
+            confirmOnlineResign();
+            return;
+        }
         resetBoardToInitial();
+    }
+
+    private void confirmOnlineResign() {
+        if (gameOver) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Сдаться?")
+                .setMessage("Партия будет завершена, победа достанется сопернику.")
+                .setPositiveButton("Сдаться", (dialog, which) -> {
+                    OnlineManager.getInstance().resign();
+                    gameOver = true;
+                    stopTimer();
+                    tvStatus.setText("Вы сдались");
+                    new AlertDialog.Builder(this)
+                            .setTitle("Партия завершена")
+                            .setMessage("Вы сдались. Соперник получает победу.")
+                            .setCancelable(false)
+                            .setPositiveButton("В меню", (d, w) -> performBackToMenu())
+                            .show();
+                })
+                .setNegativeButton("Продолжить игру", null)
+                .show();
     }
 
     private void resetBoardToInitial() {
@@ -2485,7 +2717,7 @@ public class MainActivity extends AppCompatActivity {
         updateStatusWithCheck();
         checkGameEnd();
 
-        if (!trainingMode) {
+        if (!trainingMode && !onlineMode) {
             if (hiddenAchievementTimer != null) {
                 hiddenAchievementTimer.cancel();
             }
@@ -2606,7 +2838,7 @@ public class MainActivity extends AppCompatActivity {
     private void updateHintButtonVisibility() {
         if (btnHint == null) return;
         boolean visible = aiLevel != 0 && !atomicMode && !trainingMode
-                && !bluetoothMode && !wifiMode && !fogMode;
+                && !bluetoothMode && !wifiMode && !fogMode && !onlineMode;
         btnHint.setVisibility(visible ? View.VISIBLE : View.GONE);
         updateHintButtonState();
     }
@@ -2619,7 +2851,7 @@ public class MainActivity extends AppCompatActivity {
     private void requestHint() {
         if (stockfishShutdown || btnHint == null) return;
         if (trainingMode || aiLevel == 0 || atomicMode || bluetoothMode
-                || wifiMode || fogMode) {
+                || wifiMode || fogMode || onlineMode) {
             return;
         }
         if (gameOver) {
