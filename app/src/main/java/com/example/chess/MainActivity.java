@@ -160,8 +160,11 @@ public class MainActivity extends AppCompatActivity {
 
     // Случайность 0%: Tensa должна играть стабильно и не зевать фигуры.
     private final int TENSA_RANDOM_PERCENT = 0;
-    private final int MEMORY_WEIGHT = 2;
-    private final int MEMORY_BONUS_LIMIT = 10;
+    // Memory is only a tiny positive tie-breaker. It must never make the bot
+    // reject a move that the search considers good.
+    private final int MEMORY_WEIGHT = 1;
+    private final int MEMORY_BONUS_LIMIT = 2;
+    private final int MEMORY_STORAGE_LIMIT = 20;
 
     private final long TENSA_TIME_LIMIT_MS = 2500;
     private final int TENSA_MAX_DEPTH = 6;
@@ -1064,8 +1067,11 @@ public class MainActivity extends AppCompatActivity {
             String key = entry.substring(0, idx);
             try {
                 int score = Integer.parseInt(entry.substring(idx + 1));
+                // Old versions could store negative penalties. Drop them:
+                // memory may only give a small positive bonus.
+                score = Math.max(0, Math.min(MEMORY_STORAGE_LIMIT, score));
                 int current = target.getOrDefault(key, 0);
-                target.put(key, current + score);
+                target.put(key, Math.min(MEMORY_STORAGE_LIMIT, current + score));
             } catch (NumberFormatException ignored) {}
         }
     }
@@ -1083,6 +1089,7 @@ public class MainActivity extends AppCompatActivity {
                 String key = line.substring(0, idx);
                 try {
                     int score = Integer.parseInt(line.substring(idx + 1));
+                    score = Math.max(0, Math.min(MEMORY_STORAGE_LIMIT, score));
                     tensaMemoryWhite.put(key, score);
                     tensaMemoryBlack.put(key, score);
                 } catch (NumberFormatException ignored) {}
@@ -1135,44 +1142,27 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void learnFromGame(boolean whiteWon, boolean whiteLost) {
-        if (!tensaMoveKeysWhite.isEmpty()) {
-            if (whiteWon) {
-                for (String key : tensaMoveKeysWhite) {
-                    tensaMemoryWhite.put(key, tensaMemoryWhite.getOrDefault(key, 0) + 1);
-                }
-            } else if (whiteLost) {
-                int n = tensaMoveKeysWhite.size();
-                for (int i = 0; i < n; i++) {
-                    String key = tensaMoveKeysWhite.get(i);
-                    int current = tensaMemoryWhite.getOrDefault(key, 0);
-                    // Смягченный штраф
-                    int penalty = (i >= n - 3) ? -1 : 0;
-                    int newScore = current + penalty;
-                    if (newScore < -20) newScore = -20; // Ограничение негатива
-                    tensaMemoryWhite.put(key, newScore);
-                }
-            }
-        }
+        // Only the explicit "Тренировка Tensa" mode may write memory.
+        // Normal games (including games against Stockfish) never train it.
+        if (!trainingMode) return;
 
-        if (!tensaMoveKeysBlack.isEmpty()) {
-            if (!whiteWon && !whiteLost) {
-            } else if (!whiteWon) {
-                for (String key : tensaMoveKeysBlack) {
-                    tensaMemoryBlack.put(key, tensaMemoryBlack.getOrDefault(key, 0) + 1);
-                }
-            } else {
-                int n = tensaMoveKeysBlack.size();
-                for (int i = 0; i < n; i++) {
-                    String key = tensaMoveKeysBlack.get(i);
-                    int current = tensaMemoryBlack.getOrDefault(key, 0);
-                    int penalty = (i >= n - 3) ? -1 : 0;
-                    int newScore = current + penalty;
-                    if (newScore < -20) newScore = -20;
-                    tensaMemoryBlack.put(key, newScore);
-                }
-            }
+        // Positive-only reinforcement: a win slightly promotes the winner's
+        // moves. A loss never marks a move as bad, because the result can be
+        // caused by something that happened much later in the game.
+        if (whiteWon) {
+            addMemoryForMoves(tensaMoveKeysWhite, tensaMemoryWhite);
+        } else if (whiteLost) {
+            addMemoryForMoves(tensaMoveKeysBlack, tensaMemoryBlack);
         }
         saveTensaMemory();
+    }
+
+    private void addMemoryForMoves(List<String> keys, HashMap<String, Integer> memory) {
+        for (String key : keys) {
+            int value = memory.getOrDefault(key, 0) + 1;
+            if (value > MEMORY_STORAGE_LIMIT) value = MEMORY_STORAGE_LIMIT;
+            memory.put(key, value);
+        }
     }
 
     // ============================================================
@@ -2120,8 +2110,6 @@ public class MainActivity extends AppCompatActivity {
 
             if (trainingMode) {
                 onTrainingGameEnd(whiteWon, whiteLost);
-            } else if (aiLevel == 4) {
-                learnFromGame(whiteWon, whiteLost);
             }
         }
     }
@@ -2671,8 +2659,12 @@ public class MainActivity extends AppCompatActivity {
                         || isEnPassantCapture(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece)
                         || isCastling(bookMove[0], bookMove[1], bookMove[2], bookMove[3], bookPiece);
                 if (legal && isMoveLegal(bookMove[0], bookMove[1], bookMove[2], bookMove[3])) {
-                    List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
-                    moveKeys.add(getMoveKey(bookMove[0], bookMove[1], bookMove[2], bookMove[3]));
+                    List<String> moveKeys = trainingMode
+                            ? (isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack)
+                            : null;
+                    if (moveKeys != null) {
+                        moveKeys.add(getMoveKey(bookMove[0], bookMove[1], bookMove[2], bookMove[3]));
+                    }
                     movePiece(bookMove[0], bookMove[1], bookMove[2], bookMove[3]);
                     return;
                 }
@@ -2681,11 +2673,15 @@ public class MainActivity extends AppCompatActivity {
 
         Random random = new Random();
         HashMap<String, Integer> memory = isWhiteSide ? tensaMemoryWhite : tensaMemoryBlack;
-        List<String> moveKeys = isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack;
+        List<String> moveKeys = trainingMode
+                ? (isWhiteSide ? tensaMoveKeysWhite : tensaMoveKeysBlack)
+                : null;
 
         if (TENSA_RANDOM_PERCENT > 0 && random.nextInt(100) < TENSA_RANDOM_PERCENT) {
             int[] move = legalMoves.get(random.nextInt(legalMoves.size()));
-            moveKeys.add(getMoveKey(move[0], move[1], move[2], move[3]));
+            if (moveKeys != null) {
+                moveKeys.add(getMoveKey(move[0], move[1], move[2], move[3]));
+            }
             movePiece(move[0], move[1], move[2], move[3]);
             return;
         }
@@ -2756,7 +2752,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if (bestMove != null) {
-            moveKeys.add(getMoveKey(bestMove[0], bestMove[1], bestMove[2], bestMove[3]));
+            if (moveKeys != null) {
+                moveKeys.add(getMoveKey(bestMove[0], bestMove[1], bestMove[2], bestMove[3]));
+            }
             movePiece(bestMove[0], bestMove[1], bestMove[2], bestMove[3]);
         }
     }
