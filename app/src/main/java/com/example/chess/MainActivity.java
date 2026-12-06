@@ -168,6 +168,7 @@ public class MainActivity extends AppCompatActivity {
     private final int TENSA_MAX_QUIESCENCE_DEPTH = 10;
     private final int MATE_SCORE = 100000;
     private final int INF_SCORE = 1000000;
+    private boolean evalEndgame = false;
 
     private static final int[][] KNIGHT_OFFSETS = {
             {-2, -1}, {-2, 1}, {-1, -2}, {-1, 2},
@@ -3262,7 +3263,17 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        if (tactical.isEmpty()) return standPat;
+        if (tactical.isEmpty()) {
+            // Horizon fix: if a piece is attacked and has no defender, the
+            // side to move may have to spend a quiet move saving it. Search
+            // all legal moves for one extra quiescence ply.
+            if (!inCheck && qdepth <= 1 && ply <= 5
+                    && hasUndefendedAttackedPiece(sideIsWhite)) {
+                tactical.addAll(allMoves);
+            } else {
+                return standPat;
+            }
+        }
 
         orderTensaMoves(tactical);
 
@@ -3294,7 +3305,25 @@ public class MainActivity extends AppCompatActivity {
         return sideIsWhite ? whiteScore : -whiteScore;
     }
 
+    private boolean hasUndefendedAttackedPiece(boolean sideIsWhite) {
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                char piece = board[r][c];
+                if (piece == '.' || Character.toLowerCase(piece) == 'k') continue;
+                if (Character.isUpperCase(piece) != sideIsWhite) continue;
+                if (getPieceValue(piece) < 30) continue;
+
+                if (isSquareAttacked(r, c, !sideIsWhite)
+                        && !isSquareAttacked(r, c, sideIsWhite)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private int evaluateForWhite() {
+        evalEndgame = isEndgame();
         int score = 0;
         for (int row = 0; row < BOARD_SIZE; row++) {
             for (int col = 0; col < BOARD_SIZE; col++) {
@@ -3306,14 +3335,63 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        int[] whiteKingPos = findKing(true);
-        if (whiteKingPos != null && whiteKingPos[0] == 7
-                && (whiteKingPos[1] == 6 || whiteKingPos[1] == 2)) score += 50;
-        int[] blackKingPos = findKing(false);
-        if (blackKingPos != null && blackKingPos[0] == 0
-                && (blackKingPos[1] == 6 || blackKingPos[1] == 2)) score -= 50;
+        score += getPawnStructurePenalty(true);
+        score -= getPawnStructurePenalty(false);
 
         return score;
+    }
+
+    private boolean isEndgame() {
+        int queens = 0;
+        int rooks = 0;
+        int minors = 0;
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                switch (Character.toLowerCase(board[r][c])) {
+                    case 'q': queens++; break;
+                    case 'r': rooks++; break;
+                    case 'n':
+                    case 'b': minors++; break;
+                    default: break;
+                }
+            }
+        }
+        return queens == 0 || (queens <= 2 && rooks <= 2 && minors <= 2);
+    }
+
+    private int getPawnStructurePenalty(boolean isWhiteSide) {
+        char pawn = isWhiteSide ? 'P' : 'p';
+        int penalty = 0;
+
+        // Doubled pawns.
+        for (int c = 0; c < BOARD_SIZE; c++) {
+            int count = 0;
+            for (int r = 0; r < BOARD_SIZE; r++) {
+                if (board[r][c] == pawn) count++;
+            }
+            if (count > 1) penalty -= (count - 1) * 25;
+        }
+
+        // Isolated pawns.
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            for (int c = 0; c < BOARD_SIZE; c++) {
+                if (board[r][c] != pawn) continue;
+                boolean hasNeighbourFile = false;
+                for (int dc = -1; dc <= 1; dc += 2) {
+                    int nc = c + dc;
+                    if (nc < 0 || nc >= BOARD_SIZE) continue;
+                    for (int rr = 0; rr < BOARD_SIZE; rr++) {
+                        if (board[rr][nc] == pawn) {
+                            hasNeighbourFile = true;
+                            break;
+                        }
+                    }
+                    if (hasNeighbourFile) break;
+                }
+                if (!hasNeighbourFile) penalty -= 10;
+            }
+        }
+        return penalty;
     }
 
     // Оценка висящих фигур. Возвращает отрицательное число (потерю) для указанной стороны.
@@ -3375,7 +3453,11 @@ public class MainActivity extends AppCompatActivity {
                         {1, 3, 4, 4, 4, 4, 3, 1},
                         {0, 1, 2, 2, 2, 2, 1, 0}
                 };
-                return isWhite ? knightTable[row][col] : knightTable[7 - row][col];
+                int knightBonus = isWhite ? knightTable[row][col] : knightTable[7 - row][col];
+                if (!evalEndgame && (col == 0 || col == 7)) {
+                    knightBonus -= 40; // knights on the rim are usually misplaced
+                }
+                return knightBonus;
             case 'b':
                 int[][] bishopTable = {
                         {2, 2, 2, 2, 2, 2, 2, 2},
@@ -3401,23 +3483,82 @@ public class MainActivity extends AppCompatActivity {
                 };
                 return isWhite ? rookTable[row][col] : rookTable[7 - row][col];
             case 'k':
-                int safetyBonus = 0;
-                if (isWhite) {
-                    if (row == 7) {
-                        if (col == 0 || col == 7) safetyBonus += 30;
-                        else if (col >= 2 && col <= 5) safetyBonus -= 15;
-                    }
-                    if (row >= 3 && row <= 5 && col >= 2 && col <= 5) safetyBonus -= 20;
-                } else {
-                    if (row == 0) {
-                        if (col == 0 || col == 7) safetyBonus += 30;
-                        else if (col >= 2 && col <= 5) safetyBonus -= 15;
-                    }
-                    if (row >= 2 && row <= 4 && col >= 2 && col <= 5) safetyBonus -= 20;
-                }
-                return safetyBonus;
+                return kingSafetyBonus(piece, row, col);
             default: return 0;
         }
+    }
+
+    private int kingSafetyBonus(char piece, int row, int col) {
+        boolean isWhite = Character.isUpperCase(piece);
+        int homeRow = isWhite ? 7 : 0;
+        int bonus = 0;
+
+        if (evalEndgame) {
+            // In the endgame the king should become active, not hide in a corner.
+            int centreDistance = Math.abs(col - 3) + Math.abs(col - 4)
+                    + Math.abs(row - 3) + Math.abs(row - 4);
+            bonus += Math.max(0, 14 - centreDistance * 2);
+            return bonus;
+        }
+
+        // Middlegame: staying on the back rank and castling is important.
+        if (row == homeRow) {
+            if (col == 2 || col == 6) {
+                char rook = isWhite ? 'R' : 'r';
+                boolean castled = (col == 6 && board[homeRow][5] == rook)
+                        || (col == 2 && board[homeRow][3] == rook);
+                bonus += castled ? 45 : 8;
+            } else if (col == 1 || col == 7) {
+                bonus += 22;
+            } else if (col == 0) {
+                bonus += 26;
+            } else if (col == 3 || col == 5) {
+                bonus += 4;
+            } else {
+                bonus += 10; // e1/e8
+            }
+        } else if ((isWhite && row == 6) || (!isWhite && row == 1)) {
+            bonus -= 70; // one step off the back rank
+        } else if ((isWhite && row >= 3 && row <= 5)
+                || (!isWhite && row >= 2 && row <= 4)) {
+            bonus -= 120; // king in the centre
+        } else {
+            bonus -= 160; // king deep in the opponent's half
+        }
+
+        // Pawn shield in front of the king. A pawn two ranks away still helps
+        // a little, but an empty file is a real weakness.
+        int pawnRow = isWhite ? row - 1 : row + 1;
+        int pawnRow2 = isWhite ? row - 2 : row + 2;
+        char pawn = isWhite ? 'P' : 'p';
+        for (int dc = -1; dc <= 1; dc++) {
+            int c = col + dc;
+            if (c < 0 || c >= BOARD_SIZE) continue;
+            if (pawnRow >= 0 && pawnRow < BOARD_SIZE && board[pawnRow][c] == pawn) {
+                bonus += 14;
+            } else if (pawnRow2 >= 0 && pawnRow2 < BOARD_SIZE
+                    && board[pawnRow2][c] == pawn) {
+                bonus += 4;
+            } else {
+                bonus -= 18;
+            }
+        }
+
+        // Open files next to the king are dangerous.
+        for (int dc = -1; dc <= 1; dc++) {
+            int file = col + dc;
+            if (file < 0 || file >= BOARD_SIZE) continue;
+            boolean ownPawnOnFile = false;
+            for (int r = 0; r < BOARD_SIZE; r++) {
+                if (board[r][file] == pawn) {
+                    ownPawnOnFile = true;
+                    break;
+                }
+            }
+            if (!ownPawnOnFile) bonus -= 15;
+        }
+
+        return bonus;
     }
 
     private boolean isPassedPawn(int row, int col, boolean isWhite) {
