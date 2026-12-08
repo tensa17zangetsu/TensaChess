@@ -26,6 +26,7 @@ public class MenuActivity extends AppCompatActivity {
     public static final String EXTRA_TIME_INCREMENT = "timeIncrement";
     public static final String EXTRA_ATOMIC_MODE = "atomicMode";
     public static final String EXTRA_FOG_MODE = "fogMode";
+    public static final String EXTRA_HORDE_MODE = "hordeMode";
     public static final String EXTRA_BLUETOOTH_MODE = "bluetoothMode";
     public static final String EXTRA_WIFI_MODE = "wifiMode";
 
@@ -41,6 +42,19 @@ public class MenuActivity extends AppCompatActivity {
     private Button btnTrainTensa;
     private Button btnResetTensaMemory;
     private Button btnServerSettings;
+
+    // Позиция в спиннере -> внутренний номер бота. Порядок в списке —
+    // по возрастанию силы, а номера уровней оставлены совместимыми со
+    // старыми сохранениями (5 = Hikaru, 6/7 = новые Stockfish-боты).
+    private static final int[] BOT_LEVELS = {
+            1,
+            MainActivity.AI_STOCKFISH_1000,
+            2,
+            MainActivity.AI_STOCKFISH_1500,
+            3,
+            4,
+            MainActivity.AI_STOCKFISH
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,7 +82,9 @@ public class MenuActivity extends AppCompatActivity {
         // Уровни бота
         String[] botLevels = {
                 "Муслим (250)",
+                "Рыбка (1000)",
                 "Марат (1300)",
+                "Акула (1500)",
                 "Саид (1800)",
                 "Tensa (2500)",
                 "Hikaru Nakamura (2850)"
@@ -83,6 +99,8 @@ public class MenuActivity extends AppCompatActivity {
         // Время на партию
         String[] timeControls = {
                 "Без таймера",
+                "1 минута (пуля)",
+                "1+2 (пуля)",
                 "3+2 (блиц)",
                 "5 минут",
                 "10 минут"
@@ -132,6 +150,7 @@ public class MenuActivity extends AppCompatActivity {
         boolean fogMode = cbFog.isChecked();
         int checkedModeId = rgMode.getCheckedRadioButtonId();
         boolean atomicMode = (checkedModeId == R.id.rbAtomic);
+        boolean hordeMode = (checkedModeId == R.id.rbHorde);
 
         if (checkedModeId == R.id.rbVsBot) {
             mode = "bot";
@@ -150,8 +169,10 @@ public class MenuActivity extends AppCompatActivity {
         }
 
         int aiLevel = 0;
-        if ("bot".equals(mode) && !atomicMode) {
-            aiLevel = spinnerBotLevel.getSelectedItemPosition() + 1;
+        if ("bot".equals(mode) && !atomicMode && !hordeMode) {
+            int position = spinnerBotLevel.getSelectedItemPosition();
+            if (position < 0 || position >= BOT_LEVELS.length) position = 0;
+            aiLevel = BOT_LEVELS[position];
         }
 
         int timeChoice = spinnerTimeControl.getSelectedItemPosition();
@@ -160,13 +181,20 @@ public class MenuActivity extends AppCompatActivity {
 
         switch (timeChoice) {
             case 1:
+                timeBaseSeconds = 60;
+                break;
+            case 2:
+                timeBaseSeconds = 60;
+                timeIncrementSeconds = 2;
+                break;
+            case 3:
                 timeBaseSeconds = 3 * 60;
                 timeIncrementSeconds = 2;
                 break;
-            case 2:
+            case 4:
                 timeBaseSeconds = 5 * 60;
                 break;
-            case 3:
+            case 5:
                 timeBaseSeconds = 10 * 60;
                 break;
             default:
@@ -185,6 +213,12 @@ public class MenuActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_TIME_INCREMENT, timeIncrementSeconds);
         intent.putExtra(EXTRA_ATOMIC_MODE, atomicMode);
         intent.putExtra(EXTRA_FOG_MODE, fogMode);
+        intent.putExtra(EXTRA_HORDE_MODE, hordeMode);
+        if (hordeMode) {
+            Toast.makeText(this,
+                    "Орда играет белыми: 36 пешек против обычной армии",
+                    Toast.LENGTH_LONG).show();
+        }
         startActivity(intent);
     }
 

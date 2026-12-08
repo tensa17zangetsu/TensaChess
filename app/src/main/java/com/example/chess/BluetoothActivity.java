@@ -209,13 +209,14 @@ public class BluetoothActivity extends AppCompatActivity {
     }
 
     private void setupSpinners() {
-        String[] modes = {"Обычные", "Атомные шахматы", "В тумане"};
+        String[] modes = {"Обычные", "Атомные шахматы", "В тумане", "Орда (Horde)"};
         ArrayAdapter<String> modeAdapter = new ArrayAdapter<>(
                 this, R.layout.item_spinner_white, modes);
         modeAdapter.setDropDownViewResource(R.layout.item_spinner_white_dropdown);
         spinnerNetMode.setAdapter(modeAdapter);
 
-        String[] times = {"Без таймера", "3+2 (блиц)", "5 минут", "10 минут"};
+        String[] times = {"Без таймера", "1 минута (пуля)", "1+2 (пуля)",
+                "3+2 (блиц)", "5 минут", "10 минут"};
         ArrayAdapter<String> timeAdapter = new ArrayAdapter<>(
                 this, R.layout.item_spinner_white, times);
         timeAdapter.setDropDownViewResource(R.layout.item_spinner_white_dropdown);
@@ -226,21 +227,25 @@ public class BluetoothActivity extends AppCompatActivity {
         int modePos = spinnerNetMode.getSelectedItemPosition();
         boolean atomic = modePos == 1;
         boolean fog = modePos == 2;
+        boolean horde = modePos == 3;
 
         int timeBase = 0;
         int timeInc = 0;
         switch (spinnerNetTime.getSelectedItemPosition()) {
-            case 1: timeBase = 3 * 60; timeInc = 2; break;
-            case 2: timeBase = 5 * 60; break;
-            case 3: timeBase = 10 * 60; break;
+            case 1: timeBase = 60; break;
+            case 2: timeBase = 60; timeInc = 2; break;
+            case 3: timeBase = 3 * 60; timeInc = 2; break;
+            case 4: timeBase = 5 * 60; break;
+            case 5: timeBase = 10 * 60; break;
             default: timeBase = 0; break;
         }
-        return new GameConfig(atomic, fog, timeBase, timeInc);
+        return new GameConfig(atomic, fog, horde, timeBase, timeInc);
     }
 
     private void putConfigExtras(Intent intent, GameConfig cfg) {
         intent.putExtra(MenuActivity.EXTRA_ATOMIC_MODE, cfg.atomicMode);
         intent.putExtra(MenuActivity.EXTRA_FOG_MODE, cfg.fogMode);
+        intent.putExtra(MenuActivity.EXTRA_HORDE_MODE, cfg.hordeMode);
         intent.putExtra(MenuActivity.EXTRA_TIME_BASE, cfg.timeBaseSeconds);
         intent.putExtra(MenuActivity.EXTRA_TIME_INCREMENT, cfg.timeIncrementSeconds);
     }

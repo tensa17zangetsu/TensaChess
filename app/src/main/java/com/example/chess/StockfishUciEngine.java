@@ -105,7 +105,34 @@ final class StockfishUciEngine {
         }
     }
 
+    /**
+     * Applies the playing strength for the next search.
+     *
+     * Stockfish only supports UCI_Elo down to 1320. For the ~1000 Elo bot we
+     * therefore turn the Elo limiter off, use Skill Level 0 and also restrict
+     * the search depth (see getBestMove). 1500 and 2850 use UCI_Elo directly.
+     */
+    synchronized boolean configureStrength(int elo, int skillLevel) {
+        if (!isAlive()) return false;
+
+        if (elo < 1320) {
+            send("setoption name UCI_LimitStrength value false");
+            send("setoption name Skill Level value "
+                    + Math.max(0, Math.min(20, skillLevel)));
+        } else {
+            send("setoption name Skill Level value 20");
+            send("setoption name UCI_LimitStrength value true");
+            send("setoption name UCI_Elo value " + elo);
+        }
+        send("isready");
+        return waitForToken("readyok", 5000);
+    }
+
     String getBestMove(String fen, long movetimeMs, long timeoutMs) {
+        return getBestMove(fen, movetimeMs, 0, timeoutMs);
+    }
+
+    String getBestMove(String fen, long movetimeMs, int depthLimit, long timeoutMs) {
         if (!isAlive()) return null;
 
         lastSearchNodes = 0;
@@ -120,7 +147,10 @@ final class StockfishUciEngine {
         lines.clear();
 
         if (!send("position fen " + fen)) return null;
-        if (!send("go movetime " + movetimeMs)) return null;
+        String go = depthLimit > 0
+                ? "go depth " + depthLimit + " movetime " + movetimeMs
+                : "go movetime " + movetimeMs;
+        if (!send(go)) return null;
         return waitForBestMove(timeoutMs);
     }
 

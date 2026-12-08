@@ -45,6 +45,10 @@ public class BluetoothManager {
 
         // Соперник подтвердил новую игру — можно сбрасывать доску
         default void onNewGameAccepted() {}
+
+        // Соперник превратил пешку. Ход уже пришёл отдельным сообщением,
+        // здесь уточняется, в какую именно фигуру.
+        default void onOpponentPromotion(int row, int col, char piece) {}
     }
 
     private BluetoothManager() {
@@ -342,6 +346,21 @@ public class BluetoothManager {
                     }
                     if (line.equals("NEWGAME_OK")) {
                         if (listener != null) listener.onNewGameAccepted();
+                        continue;
+                    }
+
+                    if (line.startsWith("PROMO ")) {
+                        try {
+                            String[] pp = line.substring(6).split(",");
+                            if (pp.length >= 3 && listener != null) {
+                                listener.onOpponentPromotion(
+                                        Integer.parseInt(pp[0].trim()),
+                                        Integer.parseInt(pp[1].trim()),
+                                        pp[2].trim().charAt(0));
+                            }
+                        } catch (Exception e) {
+                            Log.e(TAG, "Error parsing promotion", e);
+                        }
                         continue;
                     }
 

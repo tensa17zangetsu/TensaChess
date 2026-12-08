@@ -58,6 +58,13 @@
                 android:layout_height="wrap_content"
                 android:text="Атомные шахматы ⚛️ (2 игрока)"
                 android:textColor="#FFFFFF" />
+
+            <RadioButton
+                android:id="@+id/rbHorde"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Орда / Horde ⚔️ (2 игрока)"
+                android:textColor="#FFFFFF" />
         </RadioGroup>
 
         <CheckBox
